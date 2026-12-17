@@ -1,34 +1,63 @@
 'use client';
 
-import { useDraftState } from './useDraftState';
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Check, ChevronLeft, ClipboardList, ClipboardPlus, ListFilter, Mail, Plug, Plus, RefreshCw, Reply, Search, Send, Settings, UserRound, X } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlarmClock, Archive, ArchiveRestore, CalendarClock, ChevronDown, ChevronLeft, Download, FileText, Flag, Forward, Inbox, Loader2, Mail, MailOpen, PenSquare,
+  Plus, RefreshCw, Reply, Search, Send, Settings, ShieldAlert, ShieldCheck, Sparkles, Star, Trash2, UserCheck, UserPlus, UserRound, X,
+} from 'lucide-react';
 import EmailBody from './EmailBody';
 import EmailWorkPanel from './EmailWorkPanel';
-import type {EmailProfile,EmailWork} from '@/backend/lib/candidates/email-work';
-import { fillTemplate, type OutreachTemplate } from '@/backend/lib/candidates/outreach-settings';
+import RecordForm from './RecordForm';
+import type { EmailProfile, EmailWork } from '@/backend/lib/candidates/email-work';
+import type { OutreachTemplate } from '@/backend/lib/candidates/outreach-settings';
 import type { RecruitmentEmail } from '@/backend/lib/candidates/email';
-import type { CandidateRecord } from '@/backend/lib/candidates/types';
-import CandidatePicker from './CandidatePicker';
+import type { MailAttachment } from '@/backend/lib/candidates/mailbox';
+import type { CandidateInput, CandidateRecord } from '@/backend/lib/candidates/types';
 import { MailPanel } from './ResumeMail';
 import ProviderConnections from './ProviderConnections';
-import EmailCandidateContext, { CAPS, InitialsAvatar } from './EmailCandidateContext';
+import EmailCandidateContext, { InitialsAvatar } from './EmailCandidateContext';
 import { api, qs } from './api';
-import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, EmptyState, FIELD, LABEL, Spinner, Tag } from './ui';
+import { BTN_PRIMARY, Dialog, EmptyState, FIELD, Spinner, Toggle } from './ui';
 import { formatDate, formatDateShort } from './format';
-
-interface Mailbox { id: string; address: string; connected: boolean; active: boolean; can_send: boolean; folder_name: string | null; folder_id: string | null; email_scan_start: number; email_auto_sync?:boolean; email_last_synced_at?:string|null; email_last_error?:string|null }
-interface Draft { id: string; candidateId?: string; replyToId?: string; subject: string; body: string }
-const ENDPOINT = '/api/candidates/email';
-type Detail={message:RecruitmentEmail;thread:RecruitmentEmail[];requisitionId:string|null;work:EmailWork|null;profiles:EmailProfile[]};
+import MailComposer, { type ComposeStart } from './mailbox/MailComposer';
+import ReadyCvs from './mailbox/ReadyCvs';
+import { IconButton, Menu, Tip } from './mailbox/parts';
 
 /*
- * Owner 2026-11-25: the Recruitment Email screen as a three-pane inbox — emails | the conversation | the candidate —
- * in the look of the owner's reference "Communication" screen: one white container with hairline column dividers, a
- * slim toolbar above it for the mailbox controls. It collapses to list → conversation (with a back button) when the
- * workspace is narrow. Same data and the same rules as before: emails and replies are written and reviewed in the
- * dialog, and nothing is sent without the review step.
+ * Owner 2026-12-17 (mailbox stage 1): the Email screen as HR's everyday mailbox, so they stop opening Zoho Mail.
+ * Accounts on the left with folders and recruitment views, the email list, then the open email with its actions as
+ * icons. It reads the same synced mail as before and writes through the same draft → send path. Stage 2: a mailbox
+ * reconnected with the extra Zoho permission (can_manage) can archive, delete, mark spam and move in Zoho itself, and
+ * shows Archive, Spam, Trash and mail sent from Zoho; Scheduled holds emails waiting to go out.
  */
+
+interface Mailbox { id: string; address: string; connected: boolean; active: boolean; can_send: boolean; folder_name: string | null; folder_id: string | null; email_scan_start: number; email_auto_sync?: boolean; email_last_synced_at?: string | null; email_last_error?: string | null; can_manage?: boolean }
+type Detail = { message: RecruitmentEmail; thread: RecruitmentEmail[]; requisitionId: string | null; work: EmailWork | null; profiles: EmailProfile[] };
+type Folder = 'inbox' | 'needs' | 'important' | 'starred' | 'mine' | 'snoozed' | 'done' | 'sent' | 'scheduled' | 'drafts' | 'archive' | 'spam' | 'trash' | 'cvs';
+const ENDPOINT = '/api/candidates/email';
+const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-primary';
+
+const FOLDERS: { id: Folder; label: string; icon: React.ComponentType<{ className?: string }>; query: Record<string, string> }[] = [
+  { id: 'inbox', label: 'Inbox', icon: Inbox, query: { direction: 'incoming', state: 'active' } },
+  { id: 'starred', label: 'Starred', icon: Star, query: { state: 'starred' } },
+  { id: 'snoozed', label: 'Snoozed', icon: AlarmClock, query: { state: 'snoozed' } },
+  { id: 'sent', label: 'Sent', icon: Send, query: { direction: 'outgoing', status: 'sent' } },
+  { id: 'scheduled', label: 'Scheduled', icon: CalendarClock, query: { direction: 'outgoing', status: 'scheduled' } },
+  { id: 'drafts', label: 'Drafts', icon: FileText, query: { direction: 'outgoing', status: 'draft' } },
+  { id: 'done', label: 'Done', icon: MailOpen, query: { state: 'done' } },
+];
+/** Zoho's own folders, shown once the mailbox is reconnected with the extra permission. */
+const ZOHO_FOLDERS: { id: Folder; label: string; icon: React.ComponentType<{ className?: string }>; query: Record<string, string> }[] = [
+  { id: 'archive', label: 'Archive', icon: Archive, query: { folder: 'archive' } },
+  { id: 'spam', label: 'Spam', icon: ShieldAlert, query: { folder: 'spam' } },
+  { id: 'trash', label: 'Trash', icon: Trash2, query: { folder: 'trash' } },
+];
+const VIEWS: { id: Folder; label: string; icon: React.ComponentType<{ className?: string }>; query: Record<string, string> }[] = [
+  { id: 'needs', label: 'Needs reply', icon: Reply, query: { direction: 'incoming', state: 'open' } },
+  { id: 'important', label: 'Important', icon: Flag, query: { state: 'important' } },
+  { id: 'mine', label: 'Assigned to me', icon: UserCheck, query: { scope: 'mine' } },
+];
+const ALL_FOLDERS = [...FOLDERS, ...ZOHO_FOLDERS, ...VIEWS];
 
 /** "Asha Rao <asha@x.com>" → name and address; a bare address has no name. */
 function party(raw: string) {
@@ -37,17 +66,14 @@ function party(raw: string) {
   const name = m?.[1].trim() ?? '';
   return { name, address, label: name || address, initialsOf: name || address.split('@')[0].replace(/[._+-]+/g, ' ') };
 }
-/** The other side of the email: who wrote to us, or who we wrote to. */
-const otherParty = (m: RecruitmentEmail) => party(m.direction === 'incoming' ? m.sender : m.recipient);
-
+const otherParty = (m: RecruitmentEmail) => party(m.direction === 'incoming' ? m.sender : m.recipient.split(',')[0] ?? m.recipient);
 function dayDiff(iso: string): number | null {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
   const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   return Math.round((start(new Date()) - start(d)) / 86_400_000);
 }
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-/** A row's time: "11:30 am" today, "Yesterday", "Mon" this week, then "11 Nov". */
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 function listTime(iso: string): string {
   const diff = dayDiff(iso);
   if (diff === null) return '—';
@@ -56,460 +82,502 @@ function listTime(iso: string): string {
   if (diff > 1 && diff < 7) return new Date(iso).toLocaleDateString('en-IN', { weekday: 'short' });
   return formatDateShort(iso);
 }
-/** The divider between days in a conversation. */
-function dayLabel(iso: string): string {
-  const diff = dayDiff(iso);
-  return diff === 0 ? 'Today' : diff === 1 ? 'Yesterday' : formatDate(iso);
-}
-
-const STATUS_TAG: Partial<Record<RecruitmentEmail['status'], { tone: 'neutral' | 'warn' | 'info'; label: string }>> = {
-  draft: { tone: 'neutral', label: 'Draft' },
-  sending: { tone: 'info', label: 'Sending' },
-  failed: { tone: 'warn', label: 'Failed' },
-  unknown: { tone: 'warn', label: 'Status unknown' },
+const fullTime = (iso: string) => `${formatDate(iso)}, ${timeOf(iso)}`;
+const size = (b: number) => b >= 1_048_576 ? `${(b / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+const ext = (name: string) => (name.split('.').pop() ?? '').toUpperCase().slice(0, 4);
+const CV_EXT = new Set(['PDF', 'DOC', 'DOCX', 'RTF', 'ODT', 'TXT']);
+const EXT_TONE: Record<string, string> = {
+  PDF: 'bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-200', DOC: 'bg-blue-100 text-blue-800 dark:bg-blue-500/15 dark:text-blue-200',
+  DOCX: 'bg-blue-100 text-blue-800 dark:bg-blue-500/15 dark:text-blue-200', XLS: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200',
+  XLSX: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200',
 };
-function StatusTag({ status }: { status: RecruitmentEmail['status'] }) {
-  const t = STATUS_TAG[status];
-  return t ? <Tag tone={t.tone}>{t.label}</Tag> : null;
+const PRIORITY_TONE: Record<string, string> = {
+  urgent: 'bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-200', important: 'bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-200',
+};
+/** Snooze choices, worked out from now in the browser's own time. */
+function snoozeChoices() {
+  const at = (days: number, hour: number) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d; };
+  const today6 = at(0, 18), monday = at(((8 - new Date().getDay()) % 7) || 7, 9);
+  return [
+    ...(today6.getTime() > Date.now() + 30 * 60_000 ? [{ label: 'Later today', hint: '6:00 pm', at: today6 }] : []),
+    { label: 'Tomorrow', hint: at(1, 9).toLocaleDateString('en-IN', { weekday: 'short' }) + ', 9:00 am', at: at(1, 9) },
+    { label: 'Next week', hint: 'Mon, 9:00 am', at: monday },
+  ];
 }
-const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-primary';
-/** A small square icon button (the reference's column-header icons). */
-const ICON_BTN = `inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-text-secondary ring-1 ring-inset ring-border transition-colors hover:bg-surface-elevated hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
-/** The reference's selected row: near-black with white text (white on #292929 is 15:1; the grey lines on it 7:1+). */
-const ROW_SELECTED = 'bg-primary text-white';
+const QUICK = ['Thanks, received.', 'Noted, I will get back to you shortly.', 'Can we talk tomorrow?'];
 
-const DIRECTIONS = [
-  { value: '', label: 'All correspondence' },
-  { value: 'incoming', label: 'Incoming' },
-  { value: 'outgoing', label: 'Outgoing and drafts' },
-] as const;
-
-/** The direction filter as a small menu behind the filter icon. */
-function DirectionMenu({ value, disabled, onChange }: { value: string; disabled: boolean; onChange: (v: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const items = useRef<(HTMLButtonElement | null)[]>([]);
-  const current = DIRECTIONS.find(d => d.value === value) ?? DIRECTIONS[0];
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener('mousedown', away);
-    return () => document.removeEventListener('mousedown', away);
-  }, [open]);
-  const close = () => { setOpen(false); button.current?.focus(); };
-  return (
-    <div ref={wrap} className="relative" onKeyDown={e => {
-      if (!open) return;
-      if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        const at = items.current.findIndex(el => el === document.activeElement);
-        const next = (at + (e.key === 'ArrowDown' ? 1 : -1) + DIRECTIONS.length) % DIRECTIONS.length;
-        items.current[next]?.focus();
-      }
-    }}>
-      <button ref={button} type="button" className={`${ICON_BTN} relative ${value ? 'text-primary' : ''}`} disabled={disabled}
-        aria-haspopup="menu" aria-expanded={open} aria-label={`Filter emails: ${current.label}`} title={`Showing: ${current.label}`}
-        onClick={() => setOpen(o => !o)}>
-        <ListFilter className="h-4 w-4" aria-hidden />
-        {value && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />}
-      </button>
-      {open && <div role="menu" aria-label="Show emails" className="absolute right-0 top-full z-20 mt-1 w-52 rounded-xl bg-surface p-1 shadow-[var(--w-shadow-drag)]">
-        {DIRECTIONS.map((d, i) => (
-          <button key={d.value} ref={el => { items.current[i] = el; }} type="button" role="menuitemradio" aria-checked={d.value === value}
-            autoFocus={d.value === value}
-            className={`flex w-full items-center gap-x-2 rounded-lg px-2.5 py-2 text-left text-sm text-text-primary hover:bg-surface-elevated focus-visible:bg-surface-elevated ${FOCUS} focus-visible:ring-inset`}
-            onClick={() => { onChange(d.value); close(); }}>
-            <Check className={`h-4 w-4 shrink-0 text-primary ${d.value === value ? '' : 'invisible'}`} aria-hidden />{d.label}
-          </button>
-        ))}
-      </div>}
-    </div>
-  );
-}
-
-export default function EmailView({ orgId, onRequisitions }: { orgId: string; onSettings: () => void; onRequisitions: () => void }) {
-  const [settingsOpen,setSettingsOpen]=useState(false);
-  const [userId,setUserId]=useState('');
-  const [query,setQuery]=useState(''),[scope,setScope]=useState('team'),[workState,setWorkState]=useState('');
-  const [from,setFrom]=useState(''),[to,setTo]=useState(''),[pageSize,setPageSize]=useState(30);
-  const [mailDefaults, setMailDefaults] = useState<{ template?: OutreachTemplate; company?: string }>({});
+export default function EmailView({ orgId }: { orgId: string; onSettings: () => void; onRequisitions: () => void }) {
   const [boxes, setBoxes] = useState<Mailbox[]>([]);
   const [boxId, setBoxId] = useState('');
-  const [canRaise, setCanRaise] = useState(false);
-  const [nonce, setNonce] = useState(0);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [candidate, setCandidate] = useState<CandidateRecord | null>(null);
-  const [direction, setDirection] = useState('');
+  const [company, setCompany] = useState<string | undefined>();
+  const [userId, setUserId] = useState('');
+  const [folder, setFolder] = useState<Folder>('inbox');
+  const [search, setSearch] = useState(''), [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
+  const [nonce, setNonce] = useState(0);
   const [loaded, setLoaded] = useState<{ key: string; messages: RecruitmentEmail[]; total: number } | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
-  const [draft,setDraft]=useDraftState<Draft|null>(`${orgId}:email`,null);
-  const [review, setReview] = useState<RecruitmentEmail | null>(null);
-  const [request, setRequest] = useState<{ id: string; roleTitle: string; department: string; location: string; positions: string; budgetMaxCtc: string; justification: string } | null>(null);
-  // Search all synced emails, rather than filtering only the current page.
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const searchRef = useRef<HTMLInputElement>(null);
-  const threadRef = useRef<HTMLDivElement>(null);
+  const [files, setFiles] = useState<{ id: string; list: MailAttachment[] | null; error?: string } | null>(null);
+  const [compose, setCompose] = useState<ComposeStart | null>(null);
+  const [toast, setToast] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [accountMenu, setAccountMenu] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [assistant, setAssistant] = useState(false);
+  const [showCandidate, setShowCandidate] = useState(false);
+  const [review, setReview] = useState<EmailProfile | null>(null);
+  const [cvCount, setCvCount] = useState(0);
+  const accountRef = useRef<HTMLDivElement>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const box = boxes.find(b => b.id === boxId);
-  const key = JSON.stringify([orgId, boxId, candidate?.candidateId, direction, page, pageSize, query, scope, workState, from, to, nonce]);
+  const sendBoxes = boxes.filter(b => b.connected && b.active && b.can_send);
+  const def = ALL_FOLDERS.find(f => f.id === folder);
+  const key = JSON.stringify([orgId, boxId, folder, page, query, nonce]);
   const messages = loaded?.key === key ? loaded.messages : [];
   const total = loaded?.key === key ? loaded.total : 0;
+
+  const say = useCallback((text: string) => {
+    clearTimeout(toastTimer.current); setToast(text);
+    toastTimer.current = setTimeout(() => setToast(''), 4000);
+  }, []);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
   useEffect(() => {
     const ctrl = new AbortController();
-    void api<{ connections: Mailbox[]; canRaise: boolean;userId:string; template?: OutreachTemplate; company?: string }>(`${ENDPOINT}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
+    void api<{ connections: Mailbox[]; canRaise: boolean; userId: string; template?: OutreachTemplate; company?: string }>(`${ENDPOINT}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
       if (ctrl.signal.aborted) return;
       if (!res.ok) { setError(res.error); return; }
-      setMailDefaults({template: res.data.template, company: res.data.company});
-      setBoxes(res.data.connections); setCanRaise(res.data.canRaise);setUserId(res.data.userId);
-      setBoxId(id => res.data.connections.some(c => c.id === id) ? id : res.data.connections[0]?.id ?? '');
+      setCompany(res.data.company); setBoxes(res.data.connections); setUserId(res.data.userId);
+      setBoxId(id => res.data.connections.some(c => c.id === id) ? id : res.data.connections.find(c => c.connected)?.id ?? res.data.connections[0]?.id ?? '');
     });
     return () => ctrl.abort();
   }, [orgId, nonce]);
   useEffect(() => {
-    if (!boxId) return;
+    if (!boxId || !def) return;
     const ctrl = new AbortController();
-    void api<{ messages: RecruitmentEmail[]; total: number }>(`${ENDPOINT}${qs({ orgId, view: 'messages', connectionId: boxId, candidateId: candidate?.candidateId, direction, page,pageSize,q:query,scope,state:workState,from,to })}`, { signal: ctrl.signal }).then(res => {
+    void api<{ messages: RecruitmentEmail[]; total: number }>(`${ENDPOINT}${qs({ orgId, view: 'messages', connectionId: boxId, page, pageSize: 50, q: query, ...def.query })}`, { signal: ctrl.signal }).then(res => {
       if (ctrl.signal.aborted) return;
       if (res.ok) setLoaded({ key, ...res.data }); else setError(res.error);
     });
     return () => ctrl.abort();
-  }, [orgId, boxId, candidate?.candidateId, direction, page, pageSize, query, scope, workState, from, to, key]);
-  useEffect(()=>{const timer=setTimeout(()=>setQuery(search.trim()),350);return()=>clearTimeout(timer);},[search]);
-  useEffect(()=>{
-    const refresh=()=>setNonce(n=>n+1),timer=setInterval(refresh,30_000);
-    window.addEventListener('focus',refresh);
-    return()=>{clearInterval(timer);window.removeEventListener('focus',refresh);};
-  },[]);
-  useEffect(()=>{
-    const id=new URLSearchParams(window.location.search).get('mailId');if(!id)return;
-    const ctrl=new AbortController();
-    void api<Detail>(`${ENDPOINT}${qs({orgId,view:'message',id})}`,{signal:ctrl.signal}).then(r=>{if(!ctrl.signal.aborted&&r.ok){setDetail(r.data);setBoxId(r.data.message.connection_id);}});
-    return()=>ctrl.abort();
-  },[orgId]);
-  // On a narrow screen the conversation replaces the list: bring it into view when an email is opened.
-  const openedId = detail?.message.id;
-  useEffect(() => { if (openedId) threadRef.current?.scrollIntoView({ block: 'nearest' }); }, [openedId]);
-  useEffect(() => { if (searchOpen) searchRef.current?.focus(); }, [searchOpen]);
+  }, [orgId, boxId, def, page, query, key]);
+  useEffect(() => { const t = setTimeout(() => { setQuery(search.trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [search]);
+  useEffect(() => {
+    const refresh = () => setNonce(n => n + 1), timer = setInterval(refresh, 60_000);
+    window.addEventListener('focus', refresh);
+    return () => { clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, []);
+  useEffect(() => {
+    if (!accountMenu) return;
+    const away = (e: MouseEvent) => { if (!accountRef.current?.contains(e.target as Node)) setAccountMenu(false); };
+    document.addEventListener('mousedown', away);
+    return () => document.removeEventListener('mousedown', away);
+  }, [accountMenu]);
+
   const call = async <T,>(action: string, extra: Record<string, unknown> = {}) => {
-    setBusy(true); setError(''); setNotice('');
+    setBusy(true); setError('');
     const res = await api<T>(ENDPOINT, { json: { orgId, connectionId: boxId, action, ...extra } });
     setBusy(false);
     if (!res.ok) { setError(res.error); return null; }
-    setNonce(n => n + 1);
-    if(action==='extract-profile')setNotice(`${(res.data as {count:number}).count} candidate profile(s) prepared for HR review.`);
-    if(action==='import-attachments')setNotice('Resume import checked. Supported resumes are parsed in the background; review profiles here once ready.');
     return res.data;
   };
-  const enableSend = async () => {
-    const tab = window.open('', '_blank');
-    if (!tab) { setError('Allow pop-ups, then connect again.'); return; }
-    tab.opener = null;
-    const result = await call<{ url?: string }>('connect-send', { reconnect: !!box?.connected });
-    if (result && !result.url) { tab.close(); setNotice('The shared HR mailbox is already connected.'); }
-    else if (result?.url) { tab.location.href = result.url; setNotice('Complete Zoho consent in the new tab, then click Refresh connections.'); } else tab.close();
-  };
+  const load = useCallback(async (id: string, signal?: AbortSignal) => {
+    const res = await api<Detail>(`${ENDPOINT}${qs({ orgId, view: 'message', id })}`, { signal });
+    if (signal?.aborted) return null;
+    if (!res.ok) { setError(res.error); return null; }
+    setDetail(res.data); return res.data;
+  }, [orgId]);
   const openMessage = async (id: string) => {
-    setBusy(true); setError('');
-    const res = await api<Detail>(`${ENDPOINT}${qs({ orgId, view: 'message', id })}`);
-    setBusy(false);
-    if (res.ok) {setBoxId(res.data.message.connection_id);setDetail(res.data);} else setError(res.error);
-  };
-  useEffect(()=>{
-    if(!openedId)return;
-    const ctrl=new AbortController();
-    void api<Detail>(`${ENDPOINT}${qs({orgId,view:'message',id:openedId})}`,{signal:ctrl.signal}).then(r=>{if(!ctrl.signal.aborted&&r.ok)setDetail(r.data);});
-    return()=>ctrl.abort();
-  },[orgId,openedId,nonce]);
-  // The conversation stays open beside the compose and hiring-request dialogs, so they do not close it.
-  const compose = (incoming?: RecruitmentEmail) => {
-    setError(''); setReview(null);
-    const name = incoming ? party(incoming.sender).name || party(incoming.sender).address : candidate?.fullName ?? '';
-    const values = { candidate_name: name, full_name: name, first_name: name.split(/\s+/)[0], role: candidate?.role, company: mailDefaults.company };
-    const subject = incoming ? `Re: ${incoming.subject.replace(/^re:\s*/i, '')}`.slice(0, 250) : fillTemplate(mailDefaults.template?.subject || '', values).text;
-    const body = fillTemplate(mailDefaults.template?.body || '', values).text;
-    setDraft({ id: crypto.randomUUID(), ...(incoming ? { replyToId: incoming.id } : { candidateId: candidate?.candidateId }), subject, body });
-  };
-  const resumeDraft = (m: RecruitmentEmail) => {
-    setError('');
-    setDraft({ id: m.id, ...(m.reply_to_id ? { replyToId: m.reply_to_id } : { candidateId: m.candidate_id ?? undefined }), subject: m.subject, body: m.body });
-    setReview(m);
-  };
-  const send = async () => {
-    if (!review || !draft) return;
-    let approved = review;
-    if (draft.subject !== review.subject || draft.body !== review.body) {
-      const saved = await call<{message:RecruitmentEmail}>('draft', {...draft});
-      if (!saved) return;
-      approved = saved.message;
-      setReview(approved);
-    }
-    const result = await call<{ message: RecruitmentEmail }>('send', { id: approved.id, reviewedAt: approved.updated_at });
-    if (!result) return;
-    setReview(result.message);
-    if (result.message.status === 'sent') {
-      setNotice('Email sent. It is listed in outgoing mail.'); setDraft(null); setReview(null);
-      if (detail) void openMessage(detail.message.id); // the sent reply joins the open conversation
+    setError(''); setAssistant(false); setShowCandidate(false);
+    const d = await load(id);
+    if (!d) return;
+    if (d.message.connection_id !== boxId) setBoxId(d.message.connection_id);
+    // Opening an email reads it, as in any mailbox.
+    if (d.work?.unread) {
+      const r = await api(ENDPOINT, { json: { orgId, action: 'work', id: d.work.id, version: d.work.version, unread: false } });
+      if (r.ok) { void load(id); setNonce(n => n + 1); }
+      // And in Zoho, when the mailbox allows it; a failure here never blocks reading.
+      if (boxes.find(b => b.id === d.message.connection_id)?.can_manage && d.message.message_id && d.message.direction === 'incoming') {
+        void api(ENDPOINT, { json: { orgId, action: 'manage', id, change: 'read' } });
+      }
     }
   };
-  const resolve = async (resolution: string) => {
-    if (!detail) return;
-    const result = await call<{ message: RecruitmentEmail }>('resolve', { id: detail.message.id, resolution });
-    if (result) setDetail({ ...detail, message: result.message, thread: detail.thread.map(t => t.id === result.message.id ? result.message : t) });
-  };
-  const startRequest = () => {
-    if (!detail) return;
-    setError('');
-    setRequest({ id: detail.message.id, roleTitle: '', department: '', location: '', positions: '1', budgetMaxCtc: '',
-      justification: `Email from ${detail.message.sender}\nSubject: ${detail.message.subject}\n\n${detail.message.body}`.slice(0, 4000) });
-  };
-  const saveRequest = async () => {
-    if (!request) return;
-    const { id, ...fields } = request;
-    const result = await call<{ requisition: { id: string } }>('requisition', { id, fields: { ...fields, positions: Number(fields.positions), budgetMaxCtc: fields.budgetMaxCtc ? Number(fields.budgetMaxCtc) : null } });
-    if (result) {
-      setRequest(null); setNotice('Hiring request saved as a draft. Complete it in Requisitions and submit it for the normal approvals.');
-      if (detail?.message.id === id) setDetail({ ...detail, requisitionId: result.requisition.id });
-    }
-  };
-  const errorMessage = error && <p role="alert" className="text-sm text-red-700 break-words dark:text-red-300">{error}</p>;
-
-  // The conversation, oldest first, with the opened email in it (and in its freshest form).
-  const thread = detail ? [...detail.thread.filter(t => t.id !== detail.message.id), detail.message].sort((a, b) => a.received_at.localeCompare(b.received_at)) : [];
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('mailId');
+    if (id) void openMessage(id);
+    // Only on arrival: a deep link opens its email once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const opened = detail?.message;
+  const openedId = opened?.id;
+  const openedIncoming = opened?.direction === 'incoming';
+  useEffect(() => {
+    if (!openedId || !openedIncoming) return;
+    const ctrl = new AbortController();
+    setFiles({ id: openedId, list: null });
+    void api<{ attachments: MailAttachment[] }>(`${ENDPOINT}${qs({ orgId, view: 'attachments', id: openedId })}`, { signal: ctrl.signal }).then(r => {
+      if (!ctrl.signal.aborted) setFiles(r.ok ? { id: openedId, list: r.data.attachments } : { id: openedId, list: [], error: r.error });
+    });
+    return () => ctrl.abort();
+  }, [orgId, openedId, openedIncoming]);
+
+  const patch = async (input: Record<string, unknown>, note: string, leave = false) => {
+    const work = detail?.work;
+    if (!work || !opened) return;
+    const r = await call('work', { id: work.id, version: work.version, ...input });
+    if (!r) return;
+    say(note); setNonce(n => n + 1);
+    if (leave) setDetail(null); else void load(opened.id);
+  };
+  const manage = async (action: string, note: string, leave = true) => {
+    if (!opened) return;
+    const r = await call('manage', { id: opened.id, change: action });
+    if (!r) return;
+    say(note); setNonce(n => n + 1);
+    if (leave) setDetail(null);
+  };
+  const sync = async () => {
+    if (!box?.connected || !box.active) return;
+    setSyncing(true); setError('');
+    const r = await api<{ added: number; complete: boolean }>(ENDPOINT, { json: { orgId, connectionId: boxId, action: 'sync' } });
+    setSyncing(false);
+    if (!r.ok) { setError(r.error); return; }
+    say(r.data.added ? `${r.data.added} new email${r.data.added === 1 ? '' : 's'}` : 'No new email');
+    setNonce(n => n + 1);
+  };
+  const connect = async (reconnect: boolean) => {
+    setAccountMenu(false);
+    const tab = window.open('', '_blank');
+    if (!tab) { setError('Allow pop-ups for this site, then try again.'); return; }
+    tab.opener = null;
+    const result = await call<{ url?: string }>('connect-send', { reconnect });
+    if (result?.url) { tab.location.href = result.url; say('Finish signing in to Zoho in the new tab, then come back here.'); }
+    else { tab.close(); if (result) say('This mailbox is already connected.'); }
+  };
+  const readCv = async () => {
+    if (!opened) return;
+    const r = await call<{ imported?: number }>('import-attachments', { id: opened.id });
+    if (r) say('Reading the CV. It shows up here and in CVs ready to add in a minute.');
+  };
+  const reopenDraft = async (m: RecruitmentEmail) => {
+    let replyTo: RecruitmentEmail | undefined;
+    if (m.reply_to_id) {
+      const r = await api<Detail>(`${ENDPOINT}${qs({ orgId, view: 'message', id: m.reply_to_id })}`);
+      if (r.ok) replyTo = r.data.message;
+    }
+    const extras = await api<{ cc: string[]; bcc: string[]; html: string | null }>(`${ENDPOINT}${qs({ orgId, view: 'draft', id: m.id })}`);
+    const people = (list: string[]) => list.map(email => ({ name: email, email, kind: 'contact' as const, detail: '' }));
+    setCompose({ key: m.id, draftId: m.id, replyTo, subject: m.subject, body: m.body,
+      to: replyTo ? undefined : people(m.recipient.split(',').map(a => a.trim()).filter(Boolean)),
+      ...(extras.ok ? { cc: people(extras.data.cc), bcc: people(extras.data.bcc), html: extras.data.html ?? undefined } : {}) });
+  };
+  const replyTo = (m: RecruitmentEmail, body?: string) => setCompose({ key: crypto.randomUUID(), replyTo: m, body });
+  const forward = (m: RecruitmentEmail) => setCompose({ key: crypto.randomUUID(), subject: `Fwd: ${m.subject.replace(/^fwd:\s*/i, '')}`.slice(0, 250),
+    body: `\n\n---------- Forwarded message ----------\nFrom: ${m.sender}\nDate: ${fullTime(m.received_at)}\nSubject: ${m.subject}\n\n${m.body}`.slice(0, 20_000) });
+  const goFolder = (f: Folder) => { setFolder(f); setPage(1); setDetail(null); };
+
+  const thread = detail ? [...detail.thread.filter(t => t.id !== detail.message.id), detail.message].sort((a, b) => a.received_at.localeCompare(b.received_at)) : [];
   const openedParty = opened ? otherParty(opened) : null;
-  const canReply = Boolean(box?.can_send && box.active && box.connected);
-  const canWrite = Boolean(canReply && candidate?.email);
-  const needle = query;
-  const shown = messages;
-  const hiringLabel = detail?.requisitionId ? 'Hiring draft already created' : !canRaise ? 'Creating a hiring request requires the existing permission set by the Tech team' : 'Create hiring request draft';
+  const work = detail?.work ?? null;
+  const reviewProfiles = (detail?.profiles ?? []).filter(p => p.state === 'review');
+  const fileList = files && files.id === openedId ? files.list : null;
+  const cvFiles = (fileList ?? []).filter(f => CV_EXT.has(ext(f.name)));
+  const canSend = sendBoxes.length > 0;
+  const groups = folder === 'inbox'
+    ? [{ title: 'Needs your reply', dot: 'bg-orange-500', rows: messages.filter(m => (m.work?.state ?? 'open') === 'open') }, { title: 'Waiting on them', dot: 'bg-blue-500', rows: messages.filter(m => m.work?.state === 'waiting') }]
+    : [{ title: '', dot: '', rows: messages }];
 
-  return <section className="min-w-0 space-y-3">
-    <div className="recruitment-hero flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Recruitment inbox</h2><p className="mt-1 text-sm text-text-secondary">Conversations, candidate context and next steps in one place.</p></div><span className="rounded-full bg-surface px-4 py-2 text-sm">{box?.address ?? 'Connect a mailbox to get started'}</span></div>
-    <div role="group" aria-label="Mailbox views" className="flex flex-wrap gap-2">{DIRECTIONS.map(item => <button key={item.value} type="button" aria-pressed={direction === item.value} disabled={busy} onClick={() => { setDirection(item.value); setPage(1); }} className={direction === item.value ? BTN_PRIMARY : BTN_SECONDARY}>{item.label}</button>)}</div>
-    <div className="flex flex-wrap items-end gap-2 text-sm">
-      <label>Inbox<select aria-label="Inbox ownership" className={FIELD} value={scope} onChange={e=>{setScope(e.target.value);setPage(1);}}><option value="team">Team mailbox</option><option value="mine">My inbox</option><option value="unassigned">Unassigned</option></select></label>
-      <label>Filter<select aria-label="Email work filter" className={FIELD} value={workState} onChange={e=>{setWorkState(e.target.value);setPage(1);}}>{[['','All emails'],['important','Important'],['starred','Starred'],['unread','Unread'],['open','Needs reply'],['waiting','Waiting for candidate'],['done','Done'],['snoozed','Snoozed']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
-      <label>From<input aria-label="Emails from date" type="date" className={FIELD} value={from} onChange={e=>{setFrom(e.target.value);setPage(1);}}/></label>
-      <label>Through<input aria-label="Emails through date" type="date" className={FIELD} value={to} onChange={e=>{setTo(e.target.value);setPage(1);}}/></label>
-      <label>Per page<select aria-label="Emails per page" className={FIELD} value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1);}}>{[30,50,100].map(n=><option key={n}>{n}</option>)}</select></label>
-      {box&&<button className={BTN_SECONDARY} disabled={busy} onClick={()=>void call('auto-sync',{enabled:!box.email_auto_sync})}>Automatic sync: {box.email_auto_sync?'on':'off'}</button>}
-      {box?.email_last_synced_at&&<span className="text-xs text-text-secondary">Last synced {new Date(box.email_last_synced_at).toLocaleString('en-IN')}</span>}
-      {box?.email_last_error&&<p className="text-error">{box.email_last_error}</p>}
-    </div>
-    {/* Slim toolbar: mailbox, candidate filter, check emails, and the mailbox's connection controls. */}
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-      <label className="min-w-0 basis-60 grow sm:grow-0">
-        <span className="sr-only">Mailbox</span>
-        <select aria-label="Email mailbox" className={`${FIELD} h-9 w-full`} value={boxId} disabled={busy} onChange={e => { setBoxId(e.target.value); setPage(1); }}>
-          <option value="">Choose a mailbox</option>{boxes.map(b => <option key={b.id} value={b.id}>{b.address}{!b.connected ? ' (disconnected)' : !b.active ? ' (paused)' : !b.can_send ? ' (read-only)' : ''}</option>)}
-        </select>
-      </label>
-      <div className="min-w-0 basis-72 grow sm:grow-0 [&>div]:!w-full [&_input]:min-w-0 [&_input]:w-full">
-        {!candidate && <CandidatePicker orgId={orgId} label="Find candidate for email" busy={busy} autoFocus={false} onPick={c => { setCandidate(c); setPage(1); }} onCancel={() => { setCandidate(null); setPage(1); }} />}
-        {candidate && <div className="flex h-9 min-w-0 items-center gap-x-2 rounded-xl bg-surface px-3 text-sm ring-1 ring-inset ring-border">
-          <UserRound className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden />
-          <span className="min-w-0 flex-1 truncate" title={`${candidate.fullName} · ${candidate.email || 'No email on record'}`}>{candidate.fullName} · {candidate.email || 'No email on record'}</span>
-          <button type="button" className={`shrink-0 rounded text-xs font-semibold text-primary underline ${FOCUS}`} onClick={() => { setCandidate(null); setPage(1); }}>Clear candidate</button>
-        </div>}
-      </div>
-      <button type="button" disabled={busy || !box?.connected || !box.active} className={BTN_SECONDARY} onClick={async () => { const r = await call<{ added: number; complete: boolean }>('sync'); if (r) setNotice(`${r.added} new emails loaded. ${r.complete ? 'This pass is complete.' : 'Older emails will continue loading during automatic sync.'}`); }}><RefreshCw className="h-4 w-4" aria-hidden />{box && box.email_scan_start > 1 ? 'Continue checking' : 'Check emails'}</button>
-      <button type="button" className={BTN_SECONDARY} disabled={busy||!canReply} onClick={async()=>{setBusy(true);const r=await api('/api/candidates/providers',{json:{orgId,action:'company-mailbox',connectionId:boxId}});setBusy(false);if(r.ok)setNotice('This mailbox is now the sender for recruitment workflow emails.');else setError(r.error);}}>Use for recruitment emails</button>
-      <div className="ml-auto flex flex-wrap items-center gap-x-1 gap-y-1">
-        {!box?.can_send || !box.connected ? <button type="button" className={ICON_BTN} disabled={busy} aria-label="Connect Zoho for sending" title="Connect Zoho for sending" onClick={() => void enableSend()}><Plug className="h-4 w-4" aria-hidden /></button> : null}
-        <button type="button" className={ICON_BTN} disabled={busy} aria-label="Refresh connections" title="Refresh connections" onClick={() => { setError(''); setNonce(n => n + 1); }}><RefreshCw className="h-4 w-4" aria-hidden /></button>
-        <button type="button" className={ICON_BTN} disabled={busy} aria-label="Mailbox and folder settings" title="Mailbox and folder settings" onClick={()=>setSettingsOpen(true)}><Settings className="h-4 w-4" aria-hidden /></button>
-        <button type="button" className={BTN_GHOST} onClick={onRequisitions}><ClipboardList className="h-4 w-4" aria-hidden />Open Requisitions</button>
-      </div>
-      <p className="basis-full text-xs text-text-secondary">
-        {box && <>Reading folder: {box.folder_name || 'Not configured — open mailbox settings and choose Inbox'}. Sync runs every five minutes when enabled. Older emails load in batches; search covers synced mail. </>}
-        Replies and candidate profiles require your review. Emails loaded here are visible to people with Recruitment access.
-      </p>
-    </div>
+  const navItem = (f: { id: Folder; label: string; icon: React.ComponentType<{ className?: string }> }, badge?: number) => {
+    const on = folder === f.id, Icon = f.icon;
+    return <li key={f.id}><button type="button" aria-current={on ? 'page' : undefined} onClick={() => goFolder(f.id)}
+      className={`flex h-10 w-full items-center gap-3 rounded-xl px-3 text-left text-sm transition-colors ${on ? 'bg-primary/10 font-bold text-primary-dark dark:text-primary' : 'font-medium text-text-primary hover:bg-surface-elevated'} ${FOCUS}`}>
+      <Icon className="h-[18px] w-[18px] shrink-0" aria-hidden /><span className="min-w-0 flex-1 truncate">{f.label}</span>
+      {badge ? <span className={`rounded-full px-2 text-xs font-bold tabular-nums ${f.id === 'cvs' ? 'bg-primary text-white' : 'text-text-secondary'}`}>{badge}</span> : null}
+    </button></li>;
+  };
 
-    <Dialog open={settingsOpen} onClose={()=>{setSettingsOpen(false);setNonce(n=>n+1);}} title="HR mailbox settings and resume import" labelId="inbox-settings" size="lg"><MailPanel orgId={orgId} onImported={()=>setNonce(n=>n+1)}/></Dialog>
-    <ProviderConnections orgId={orgId}/>
-    {errorMessage}{notice && <p role="status" className="text-sm text-text-primary">{notice}</p>}
-    {busy && <p role="status" className="flex items-center gap-x-2 text-sm text-text-primary"><Spinner />Working…</p>}
+  return <section className="min-w-0 space-y-3" aria-label="Email">
+    {error && <p role="alert" className="rounded-xl bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-800 dark:bg-red-500/10 dark:text-red-200">{error}
+      <button type="button" className="ml-3 underline" onClick={() => setError('')}>Dismiss</button></p>}
 
-    {/* The inbox: list | conversation | candidate, in one white container. Below 48rem only one of list / conversation
-        shows at a time; between 48rem and 64rem the candidate sits under the conversation. */}
     <div className="recruitment-inbox @container overflow-hidden rounded-2xl bg-surface shadow-[var(--w-shadow)]">
-      <div className="grid min-w-0 @3xl:h-[min(48rem,calc(100dvh-12rem))] @3xl:grid-rows-[minmax(0,1fr)] @3xl:grid-cols-[minmax(0,18.75rem)_minmax(0,1fr)] @5xl:grid-cols-[minmax(0,18.75rem)_minmax(0,1fr)_minmax(0,18.75rem)]">
+      <div className="grid min-w-0 @3xl:h-[min(56rem,calc(100dvh-10rem))] @3xl:min-h-[36rem] @3xl:grid-rows-[minmax(0,1fr)] @3xl:grid-cols-[minmax(0,21rem)_minmax(0,1fr)] @6xl:grid-cols-[14.5rem_minmax(0,22rem)_minmax(0,1fr)]">
 
-        {/* Left: the emails. */}
-        <div className={`${detail ? 'hidden @3xl:flex' : 'flex'} min-h-0 min-w-0 flex-col @3xl:border-r @3xl:border-border`}>
-          <div className="flex items-center gap-x-1.5 px-4 pb-2 pt-4">
-            <h3 className="min-w-0 flex-1 truncate text-base font-semibold text-text-primary">Emails</h3>
-            <button type="button" className={`${ICON_BTN} ${searchOpen ? 'bg-surface-elevated text-text-primary' : ''}`} aria-label="Search synced mailbox" aria-expanded={searchOpen} aria-controls="email-search"
-              title="Search all synced emails" onClick={() => { if (searchOpen) searchRef.current?.focus(); else setSearchOpen(true); }}>
-              <Search className="h-4 w-4" aria-hidden />
+        {/* Accounts, folders and recruitment views. Beside the list from wide screens; a strip above it otherwise. */}
+        <nav aria-label="Mail folders" className="hidden min-h-0 flex-col gap-4 overflow-y-auto border-r border-border p-3 @6xl:flex">
+          <div ref={accountRef} className="relative">
+            <button type="button" aria-haspopup="menu" aria-expanded={accountMenu} onClick={() => setAccountMenu(o => !o)}
+              className={`flex w-full items-center gap-2.5 rounded-xl p-2 text-left ring-1 ring-inset ring-border hover:bg-surface-elevated ${FOCUS}`}>
+              <InitialsAvatar name={box?.address.split('@')[0] ?? 'Mail'} />
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-bold text-text-primary">{box?.address.split('@')[0] ?? 'No mailbox'}</span><span className="block truncate text-xs text-text-secondary">{box?.address ?? 'Connect one to start'}</span></span>
+              <ChevronDown className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden />
             </button>
-            <DirectionMenu value={direction} disabled={busy} onChange={v => { setDirection(v); setPage(1); }} />
-            <button type="button" aria-label="Write to candidate" title={candidate?.email ? `Write to ${candidate.fullName}` : 'Choose a candidate with an email in the toolbar above to write to them'}
-              disabled={busy || !canWrite}
-              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-white transition-colors hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS} focus-visible:ring-offset-2`} onClick={() => compose()}>
-              <Plus className="h-4 w-4" aria-hidden />
-            </button>
+            {accountMenu && <div role="menu" aria-label="Email accounts" className="absolute left-0 top-full z-40 mt-1.5 w-72 rounded-xl bg-surface p-1.5 shadow-[var(--w-shadow-drag)] ring-1 ring-border">
+              <p className="px-2.5 pb-1 pt-1 text-[11px] font-bold uppercase tracking-[0.06em] text-text-tertiary">Switch account</p>
+              {boxes.map(b => <button key={b.id} type="button" role="menuitemradio" aria-checked={b.id === boxId} onClick={() => { setBoxId(b.id); setAccountMenu(false); setDetail(null); setPage(1); }}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-surface-elevated ${b.id === boxId ? 'bg-primary/5' : ''} ${FOCUS}`}>
+                <InitialsAvatar name={b.address.split('@')[0]} />
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-text-primary">{b.address}</span>
+                  <span className="block text-xs text-text-secondary">{!b.connected ? 'Disconnected' : !b.active ? 'Paused' : !b.can_send ? 'Read only' : 'Shared with Recruitment'}</span></span>
+                {b.id === boxId && <span aria-hidden className="font-bold text-primary">✓</span>}
+              </button>)}
+              <div className="my-1 border-t border-border-subtle" />
+              <button type="button" role="menuitem" onClick={() => void connect(true)} className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-semibold text-text-primary hover:bg-surface-elevated ${FOCUS}`}><Plus className="h-4 w-4" aria-hidden />Add another Zoho account</button>
+              {box && box.can_send && <button type="button" role="menuitem" onClick={async () => { setAccountMenu(false); setBusy(true); const r = await api('/api/candidates/providers', { json: { orgId, action: 'company-mailbox', connectionId: boxId } }); setBusy(false); if (r.ok) say('Recruitment emails now go out from ' + box.address); else setError(r.error); }}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-semibold text-text-primary hover:bg-surface-elevated ${FOCUS}`}><Send className="h-4 w-4" aria-hidden />Send recruitment emails from this one</button>}
+              <button type="button" role="menuitem" onClick={() => { setAccountMenu(false); setSettingsOpen(true); }} className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-semibold text-text-primary hover:bg-surface-elevated ${FOCUS}`}><Settings className="h-4 w-4" aria-hidden />Mailbox settings</button>
+            </div>}
           </div>
-          {searchOpen && <div className="px-4 pb-2">
-            <div className="flex h-9 items-center gap-x-2 rounded-lg bg-surface-elevated px-2.5 ring-1 ring-inset ring-border focus-within:ring-2 focus-within:ring-primary">
-              <Search className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden />
-              <input id="email-search" ref={searchRef} type="search" aria-label="Search synced emails by name, address, subject or text" placeholder="Search synced mailbox"
-                className="h-full min-w-0 flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-tertiary" value={search}
-                onChange={e => {setSearch(e.target.value);setPage(1);}} onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); setSearchOpen(false); } }} />
-              <button type="button" className={`rounded p-0.5 text-text-tertiary hover:text-text-primary ${FOCUS}`} aria-label="Close search" onClick={() => { setSearch(''); setSearchOpen(false); }}><X className="h-3.5 w-3.5" aria-hidden /></button>
+          <button type="button" disabled={!canSend} onClick={() => setCompose({ key: crypto.randomUUID() })} title={canSend ? undefined : 'Connect a mailbox that can send first'}
+            className={`inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-primary text-[15px] font-extrabold text-white shadow-sm hover:bg-primary-dark disabled:opacity-50 ${FOCUS} focus-visible:ring-offset-2`}>
+            <PenSquare className="h-[18px] w-[18px]" aria-hidden />New email
+          </button>
+          <ul className="space-y-0.5">{FOLDERS.map(f => navItem(f))}{box?.can_manage && ZOHO_FOLDERS.map(f => navItem(f))}</ul>
+          {box?.connected && !box.can_manage && <button type="button" onClick={() => void connect(true)} className={`rounded-xl bg-amber-50 px-3 py-2 text-left text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:bg-amber-500/10 dark:text-amber-200 ${FOCUS}`}>
+            Reconnect to archive, delete and see Zoho folders →</button>}
+          <div>
+            <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-[0.06em] text-text-tertiary">For recruitment</p>
+            <ul className="space-y-0.5">{VIEWS.map(f => navItem(f))}{navItem({ id: 'cvs', label: 'CVs ready to add', icon: UserPlus }, cvCount)}</ul>
+          </div>
+          {box && <p className="mt-auto px-3 text-xs text-text-tertiary">{box.email_last_synced_at ? `Checked ${listTime(box.email_last_synced_at)}` : 'Not checked yet'} · Zoho Mail</p>}
+        </nav>
+
+        {folder === 'cvs'
+          ? <div className="flex min-h-0 min-w-0 flex-col @3xl:col-span-2 @6xl:col-span-2">
+            <div className="flex items-center gap-1 border-b border-border px-3 py-2 @6xl:hidden"><IconButton label="Back to Inbox" onClick={() => goFolder('inbox')}><ChevronLeft /></IconButton></div>
+            <ReadyCvs orgId={orgId} onCount={setCvCount} onOpenEmail={id => { goFolder('inbox'); void openMessage(id); }} />
+          </div>
+          : <>
+          {/* The email list. */}
+          <div className={`${detail ? 'hidden @3xl:flex' : 'flex'} min-h-0 min-w-0 flex-col @3xl:border-r @3xl:border-border`}>
+            <div className="flex gap-1.5 overflow-x-auto border-b border-border px-3 py-2 @6xl:hidden">
+              <IconButton label="New email" disabled={!canSend} tipBelow onClick={() => setCompose({ key: crypto.randomUUID() })} className="!bg-primary !text-white"><PenSquare /></IconButton>
+              <label className="sr-only" htmlFor="mail-box-narrow">Mailbox</label>
+              <select id="mail-box-narrow" value={boxId} onChange={e => { setBoxId(e.target.value); setDetail(null); }} className={`${FIELD} h-9 max-w-44`}>{boxes.map(b => <option key={b.id} value={b.id}>{b.address}</option>)}</select>
+              <label className="sr-only" htmlFor="mail-folder-narrow">Folder</label>
+              <select id="mail-folder-narrow" value={folder} onChange={e => goFolder(e.target.value as Folder)} className={`${FIELD} h-9`}>
+                {ALL_FOLDERS.filter(f => box?.can_manage || !ZOHO_FOLDERS.includes(f)).map(f => <option key={f.id} value={f.id}>{f.label}</option>)}<option value="cvs">CVs ready to add{cvCount ? ` (${cvCount})` : ''}</option>
+              </select>
             </div>
-          </div>}
-          <p className={`${CAPS} px-4 pb-1.5 pt-2`}>{candidate ? 'Candidate inbox' : 'Recruitment inbox'}{loaded?.key === key && <span className="tabular-nums"> · {total}</span>}</p>
-          <div className="min-h-0 flex-1 px-2 pb-2 @3xl:overflow-y-auto">
-            {!boxId && <p className="px-2 py-6 text-center text-sm text-text-secondary">Choose a mailbox to see its emails.</p>}
-            {boxId && loaded?.key === key && !messages.length && <p className="px-2 py-6 text-center text-sm text-text-secondary">No emails in this view. Check emails to load the selected folder.</p>}
-            {needle && messages.length > 0 && !shown.length && <p className="px-2 py-6 text-center text-sm text-text-secondary">No synced email matches “{search.trim()}”.</p>}
-            <ul className="space-y-0.5" aria-label="Emails">{shown.map(m => {
-              const who = otherParty(m);
-              const selected = m.id === opened?.id;
-              const preview = m.body.replace(/\s+/g, ' ').trim() || m.subject;
-              const Dir = m.direction === 'incoming' ? ArrowDownLeft : ArrowUpRight;
-              return <li key={m.id}>
-                <button type="button" disabled={busy} aria-current={selected ? 'true' : undefined} onClick={() => void openMessage(m.id)}
-                  className={`flex w-full min-w-0 items-start gap-x-3 rounded-xl px-2.5 py-2.5 text-left text-sm transition-colors disabled:cursor-wait ${selected ? `${ROW_SELECTED} focus-visible:ring-white/80` : 'hover:bg-surface-elevated'} ${FOCUS} focus-visible:ring-inset`}>
-                  <InitialsAvatar name={who.initialsOf} />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-x-1.5">
-                      <span className={`min-w-0 flex-1 truncate font-semibold ${selected ? 'text-white' : 'text-text-primary'}`} title={who.address}>{who.label}</span>
-                      <span className={`shrink-0 text-xs tabular-nums ${selected ? 'text-white/75' : 'text-text-tertiary'}`}>{listTime(m.received_at)}</span>
-                    </span>
-                    <span className={`mt-0.5 flex min-w-0 items-center gap-x-1 ${selected ? 'text-white/80' : 'text-text-secondary'}`}>
-                      <Dir className="h-3 w-3 shrink-0" aria-hidden /><span className="sr-only">{m.direction === 'incoming' ? 'Incoming: ' : 'Outgoing: '}</span>
-                      <span className="min-w-0 truncate"><span className="font-medium">{m.subject || '(No subject)'}</span>{preview !== m.subject && <> — {preview}</>}</span>
-                    </span>
-                    {(m.direction === 'incoming' || m.candidate_id || STATUS_TAG[m.status]) && <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-                      {m.direction === 'incoming' && <span className={`text-xs ${selected ? 'text-white/75' : 'text-text-tertiary'}`}>Zoho Mail</span>}
-                      {m.candidate_id && <span className={`truncate text-xs ${selected ? 'text-white/75' : 'text-text-tertiary'}`}>Linked to a candidate</span>}
-                      <StatusTag status={m.status} />
-                    </span>}
-                    {m.work&&<span className="mt-1 block text-xs">{m.work.unread?'● ':''}{m.work.starred?'★ ':''}{m.work.priority} · {m.work.state} · {m.work.owner_name??'Unassigned'}</span>}
-                    {m.last_error && <span className={`mt-1 block break-words text-xs ${selected ? 'text-red-200' : 'text-red-700 dark:text-red-300'}`}>{m.last_error}</span>}
-                  </span>
-                </button>
-              </li>;
-            })}</ul>
-          </div>
-          {total > pageSize && <div className="flex items-center justify-between gap-x-2 border-t border-border px-2 py-2 text-sm">
-            <button type="button" className={BTN_GHOST} disabled={busy || page === 1} onClick={() => setPage(p => p - 1)}>Previous emails</button>
-            <span className="text-text-secondary tabular-nums">Page {page}</span>
-            <button type="button" className={BTN_GHOST} disabled={busy || page * pageSize >= total} onClick={() => setPage(p => p + 1)}>Next emails</button>
-          </div>}
-        </div>
-
-        {/* Middle and right. Between 48rem and 64rem the candidate sits under the conversation; from 64rem this wrapper
-            dissolves (display: contents) and the two become the grid's second and third columns. */}
-        <div className={`${detail ? 'flex' : 'hidden @3xl:flex'} min-h-0 min-w-0 flex-col @5xl:contents`}>
-        {/* Middle: the conversation. */}
-        <div ref={threadRef} className="flex min-h-0 min-w-0 flex-1 scroll-mt-4 flex-col" aria-label="Conversation" role="region">
-          {!detail || !opened || !openedParty ? <div className="flex flex-1 items-center justify-center bg-surface-elevated py-10"><EmptyState icon={Mail} title="No email open">Choose an email on the left to read the conversation.</EmptyState></div> : <>
-            <div className="flex items-center gap-x-2 border-b border-border px-4 py-3">
-              <button type="button" className={`${ICON_BTN} @3xl:hidden`} aria-label="Back to emails" onClick={() => setDetail(null)}><ChevronLeft className="h-4 w-4" aria-hidden /></button>
-              <div className="min-w-0 flex-1">
-                <h3 className="truncate text-base font-semibold text-text-primary" title={opened.subject}>{opened.subject || '(No subject)'}</h3>
-                <p className="truncate text-xs text-text-tertiary" title={`From: ${opened.sender} · To: ${opened.recipient}`}>From: {opened.sender} · To: {opened.recipient}</p>
+            <div className="flex items-center gap-2 px-4 pb-2 pt-4">
+              <h2 className="min-w-0 flex-1 truncate text-xl font-extrabold text-text-primary">{def?.label}{loaded?.key === key && <span className="ml-2 text-sm font-semibold text-text-tertiary tabular-nums">{total}</span>}</h2>
+              <IconButton label={syncing ? 'Checking for new email…' : 'Check for new email'} tipBelow disabled={syncing || !box?.connected || !box.active} onClick={() => void sync()}>
+                {syncing ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+              </IconButton>
+              <span className="@6xl:hidden"><IconButton label="Mailbox settings" tipBelow onClick={() => setSettingsOpen(true)}><Settings /></IconButton></span>
+            </div>
+            <div className="px-4 pb-2">
+              <div className="flex h-10 items-center gap-2 rounded-xl bg-surface-elevated px-3 ring-1 ring-inset ring-border focus-within:ring-2 focus-within:ring-primary">
+                <Search className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden />
+                <input type="search" aria-label="Search email" placeholder="Search name, email or subject" value={search} onChange={e => setSearch(e.target.value)}
+                  className="h-full min-w-0 flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-tertiary" />
+                {search && <button type="button" aria-label="Clear search" onClick={() => setSearch('')} className="rounded p-0.5 text-text-tertiary hover:text-text-primary"><X className="h-4 w-4" aria-hidden /></button>}
               </div>
-              {opened.direction === 'incoming' && <>
-                <button type="button" className={ICON_BTN} disabled={busy || !canRaise || Boolean(detail.requisitionId)} aria-label={hiringLabel} title={hiringLabel} onClick={startRequest}><ClipboardPlus className="h-4 w-4" aria-hidden /></button>
-                <button type="button" className={ICON_BTN} disabled={busy || !canReply} aria-label={`Reply to ${openedParty.label}`} title={canReply ? `Reply to ${openedParty.label}` : 'Replying needs a connected mailbox that can send'} onClick={() => compose(opened)}><Reply className="h-4 w-4" aria-hidden /></button>
-              </>}
             </div>
-            <div className="max-h-[45vh] overflow-y-auto"><EmailWorkPanel orgId={orgId} messageId={opened.id} work={detail.work??null} profiles={detail.profiles??[]} userId={userId} busy={busy} onAction={call} onRefresh={()=>void openMessage(opened.id)} onReply={body=>{compose(opened);setDraft({id:crypto.randomUUID(),replyToId:opened.id,subject:`Re: ${opened.subject.replace(/^re:\s*/i,'')}`.slice(0,250),body});}}/></div>
-            <ol className="min-h-0 flex-1 space-y-4 bg-surface-elevated px-4 py-4 @3xl:overflow-y-auto" aria-label="Emails in this conversation">
-              {thread.map((m, i) => {
-                const who = party(m.sender);
-                const isOpen = m.id === opened.id;
-                const newDay = i === 0 || new Date(thread[i - 1].received_at).toDateString() !== new Date(m.received_at).toDateString();
-                return <li key={m.id} className="space-y-4">
-                  {newDay && <div className="flex justify-center" role="separator" aria-label={dayLabel(m.received_at)}>
-                    <span className="rounded-full bg-surface px-2.5 py-0.5 text-xs font-medium text-text-secondary ring-1 ring-inset ring-border">{dayLabel(m.received_at)}</span>
-                  </div>}
-                  <article className="flex min-w-0 gap-x-3" aria-current={isOpen ? 'true' : undefined}>
+            <div className="min-h-0 flex-1 px-2 pb-2 @3xl:overflow-y-auto">
+              {!boxes.length && loaded === null && !error && <p className="flex items-center gap-2 px-3 py-6 text-sm text-text-secondary"><Spinner />Loading…</p>}
+              {boxes.length === 0 && <div className="px-3 py-8 text-center"><p className="text-sm text-text-secondary">No mailbox is connected yet.</p>
+                <button type="button" className={`${BTN_PRIMARY} mt-3`} onClick={() => void connect(false)}>Connect Zoho Mail</button></div>}
+              {boxId && loaded?.key !== key && <p className="flex items-center gap-2 px-3 py-6 text-sm text-text-secondary"><Spinner />Loading email…</p>}
+              {boxId && loaded?.key === key && !messages.length && <p className="px-3 py-10 text-center text-sm text-text-secondary">{query ? `Nothing matches “${query}”.` : folder === 'inbox' ? 'You are all caught up.' : 'Nothing here.'}</p>}
+              {groups.map(g => g.rows.length > 0 && <div key={g.title || 'all'}>
+                {g.title && <p className="flex items-center gap-2 px-2.5 pb-1 pt-3 text-xs font-bold uppercase tracking-[0.05em] text-text-secondary"><span aria-hidden className={`h-2 w-2 rounded-full ${g.dot}`} />{g.title} · {g.rows.length}</p>}
+                <ul aria-label={g.title || 'Emails'} className="space-y-0.5">{g.rows.map(m => {
+                  const who = otherParty(m), on = m.id === openedId, unread = Boolean(m.work?.unread) && m.direction === 'incoming';
+                  const preview = m.body.replace(/\s+/g, ' ').trim();
+                  const pr = m.work?.priority ?? '';
+                  return <li key={m.id}><button type="button" aria-current={on ? 'true' : undefined} onClick={() => void openMessage(m.id)}
+                    className={`relative flex w-full min-w-0 items-start gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors ${on ? 'bg-primary/10' : 'hover:bg-surface-elevated'} ${FOCUS} focus-visible:ring-inset`}>
+                    {on && <span aria-hidden className="absolute inset-y-2 left-0 w-1 rounded-full bg-primary" />}
                     <InitialsAvatar name={who.initialsOf} />
-                    <div className="min-w-0 flex-1">
-                      <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
-                        <span className="min-w-0 truncate font-semibold text-text-primary" title={who.address}>{who.label}</span>
-                        <span className="text-xs text-text-tertiary">{m.direction === 'incoming' && 'Zoho Mail · '}{timeOf(m.received_at)}<span className="sr-only">, {m.direction === 'incoming' ? 'received' : 'sent from this mailbox'}</span></span>
-                        <StatusTag status={m.status} />
-                      </p>
-                      {isOpen
-                        ? <EmailBody text={m.body}/>
-                        : <>
-                          {m.body && <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-text-secondary">{m.body}</p>}
-                          <button type="button" className={`mt-1 rounded text-xs font-semibold text-primary underline ${FOCUS}`} disabled={busy} onClick={() => void openMessage(m.id)}>Open this email</button>
-                        </>}
-                      {isOpen && m.last_error && <p className="mt-2 text-sm text-red-700 dark:text-red-300">{m.last_error}</p>}
-                    </div>
-                  </article>
-                </li>;
-              })}
-            </ol>
-            {/* Actions for the opened email. Replies open the compose dialog with its review step. */}
-            <div className="space-y-2 border-t border-border bg-surface-elevated px-4 py-3">
-              {opened.status === 'draft' && <button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => resumeDraft(opened)}>Review draft</button>}
-              {['unknown', 'sending', 'failed'].includes(opened.status) && <div className="space-y-2">
-                <p className="text-sm text-text-primary">Check this mailbox’s Sent folder in Zoho first. Confirming “not sent” allows another send and could create a duplicate if the first email was delivered.</p>
-                <div className="flex flex-wrap gap-x-2 gap-y-2">
-                  <button type="button" className={BTN_SECONDARY} disabled={busy} onClick={() => void resolve('sent')}>I checked Zoho — it was sent</button>
-                  <button type="button" className={BTN_GHOST} disabled={busy} onClick={() => void resolve('not_sent')}>I checked Zoho — it was not sent</button>
-                </div>
-              </div>}
-              {opened.direction === 'incoming' && <button type="button" disabled={busy || !canReply} onClick={() => compose(opened)}
-                className={`flex h-11 w-full min-w-0 items-center gap-x-2 rounded-xl bg-surface pl-4 pr-1.5 text-left text-sm text-text-tertiary ring-1 ring-inset ring-border transition-shadow hover:ring-[#d6d3d1] disabled:cursor-not-allowed disabled:opacity-60 dark:hover:ring-white/25 ${FOCUS}`}>
-                <span className="min-w-0 flex-1 truncate">{canReply ? `Write message to ${openedParty.label}… you review it before it is sent` : 'Replying needs a connected mailbox that can send'}</span>
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-white" aria-hidden><Send className="h-4 w-4" /></span>
-              </button>}
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {unread && <span className="h-2 w-2 shrink-0 rounded-full bg-primary"><span className="sr-only">Unread. </span></span>}
+                        <span className={`min-w-0 flex-1 truncate text-sm ${unread ? 'font-extrabold' : 'font-semibold'} text-text-primary`}>{m.direction === 'outgoing' ? `To: ${who.label}` : who.label}</span>
+                        {m.work?.starred && <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-500" aria-label="Starred" />}
+                        <span className="shrink-0 text-xs tabular-nums text-text-tertiary">{listTime(m.received_at)}</span>
+                      </span>
+                      <span className={`mt-0.5 block truncate text-sm ${unread ? 'font-bold text-text-primary' : 'font-medium text-text-primary'}`}>{m.subject || '(No subject)'}</span>
+                      <span className="mt-0.5 block truncate text-sm text-text-secondary">{preview || '—'}</span>
+                      {(m.candidate_id || PRIORITY_TONE[pr] || ['draft', 'scheduled', 'failed', 'unknown', 'sending'].includes(m.status)) && <span className="mt-1.5 flex flex-wrap gap-1.5">
+                        {m.candidate_id && <span className="rounded-md bg-violet-100 px-1.5 py-0.5 text-[11px] font-bold text-violet-900 dark:bg-violet-500/15 dark:text-violet-200">Candidate</span>}
+                        {PRIORITY_TONE[pr] && <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold capitalize ${PRIORITY_TONE[pr]}`}>{pr}</span>}
+                        {m.status === 'draft' && <span className="rounded-md bg-surface-elevated px-1.5 py-0.5 text-[11px] font-bold text-text-secondary">Draft</span>}
+                        {m.status === 'scheduled' && <span className="rounded-md bg-sky-100 px-1.5 py-0.5 text-[11px] font-bold text-sky-900 dark:bg-sky-500/15 dark:text-sky-200">Scheduled</span>}
+                        {['failed', 'unknown', 'sending'].includes(m.status) && <span className="rounded-md bg-red-100 px-1.5 py-0.5 text-[11px] font-bold text-red-800 dark:bg-red-500/15 dark:text-red-200">{m.status === 'sending' ? 'Sending' : 'Check if sent'}</span>}
+                      </span>}
+                    </span>
+                  </button></li>;
+                })}</ul>
+              </div>)}
             </div>
-          </>}
-        </div>
+            {total > 50 && <div className="flex items-center justify-between gap-2 border-t border-border px-3 py-2 text-sm">
+              <IconButton label="Newer emails" disabled={page === 1} onClick={() => setPage(p => p - 1)}><ChevronLeft /></IconButton>
+              <span className="text-text-secondary tabular-nums">{(page - 1) * 50 + 1}–{Math.min(page * 50, total)} of {total}</span>
+              <IconButton label="Older emails" disabled={page * 50 >= total} onClick={() => setPage(p => p + 1)}><ChevronLeft className="rotate-180" /></IconButton>
+            </div>}
+          </div>
 
-        {/* Right: the candidate (under the conversation until the workspace is wide). */}
-        <aside aria-label="Candidate" className={`${detail ? 'block' : 'hidden @5xl:block'} min-h-0 min-w-0 shrink-0 border-t border-border @3xl:max-h-[45%] @3xl:overflow-y-auto @5xl:max-h-none @5xl:border-l @5xl:border-t-0`}>
-          {/* Owner 2026-11-25: where this person stands, beside their email. */}
-          {opened?.candidate_id && openedParty
-            ? <EmailCandidateContext orgId={orgId} candidateId={opened.candidate_id} contact={openedParty} />
-            : <EmptyState icon={UserRound} title={opened ? 'Not linked to a candidate' : 'No candidate yet'}>
-              {opened ? 'This email’s address does not match a candidate on record.' : 'Open an email from a candidate to see their positions and interviews here.'}
-            </EmptyState>}
-        </aside>
-        </div>
+          {/* The open email. */}
+          <article aria-label="Open email" className={`${detail ? 'flex' : 'hidden @3xl:flex'} min-h-0 min-w-0 flex-col`}>
+            {!detail || !opened || !openedParty ? <div className="flex flex-1 items-center justify-center bg-surface-elevated/60 py-16"><EmptyState icon={Mail} title="No email open">Pick an email from the list to read it here.</EmptyState></div> : <>
+              <div role="toolbar" aria-label="Email actions" className="flex flex-wrap items-center gap-0.5 border-b border-border px-3 py-1.5">
+                <span className="@3xl:hidden"><IconButton label="Back to the list" tipBelow onClick={() => setDetail(null)}><ChevronLeft /></IconButton></span>
+                {work && (work.state === 'done' || work.state === 'snoozed'
+                  ? <IconButton label="Move back to Inbox" tipBelow disabled={busy} onClick={() => void patch({ state: 'open' }, 'Moved back to Inbox', true)}><Inbox /></IconButton>
+                  : <IconButton label="Mark done (moves it out of Inbox here)" tipBelow disabled={busy} onClick={() => void patch({ state: 'done' }, 'Marked done', true)}><MailOpen /></IconButton>)}
+                {box?.can_manage && opened.message_id && (['archive', 'spam', 'trash'].includes(folder)
+                  ? <IconButton label={folder === 'spam' ? 'Not spam · back to Inbox' : 'Move back to Inbox in Zoho'} tipBelow disabled={busy}
+                      onClick={() => void manage(folder === 'spam' ? 'not-spam' : 'inbox', 'Moved back to Inbox')}>{folder === 'spam' ? <ShieldCheck /> : <ArchiveRestore />}</IconButton>
+                  : <>
+                      <IconButton label="Archive in Zoho" tipBelow disabled={busy} onClick={() => void manage('archive', 'Archived')}><Archive /></IconButton>
+                      {openedIncoming && <IconButton label="Report spam" tipBelow disabled={busy} onClick={() => void manage('spam', 'Moved to Spam')}><ShieldAlert /></IconButton>}
+                      <IconButton label="Delete (moves it to Trash in Zoho)" tipBelow disabled={busy} onClick={() => { if (window.confirm('Move this email to Trash in Zoho Mail?')) void manage('delete', 'Moved to Trash'); }}><Trash2 /></IconButton>
+                    </>)}
+                {work && <Menu label="Snooze" icon={<AlarmClock />} up={false} tipBelow disabled={busy} items={snoozeChoices().map(c => ({ label: c.label, hint: c.hint, onSelect: () => void patch({ state: 'snoozed', snoozedUntil: c.at.toISOString() }, `Snoozed until ${c.label.toLowerCase()}, ${c.hint}`, true) }))} />}
+                {work && <IconButton label="Mark as unread" tipBelow disabled={busy} onClick={() => { if (box?.can_manage && opened.message_id) void api(ENDPOINT, { json: { orgId, action: 'manage', id: opened.id, change: 'unread' } }); void patch({ unread: true }, 'Marked as unread', true); }}><Mail /></IconButton>}
+                {work && <span aria-hidden className="mx-1 h-5 w-px bg-border" />}
+                {work && (work.owner_id === userId
+                  ? <IconButton label="Assigned to you · click to unassign" pressed tipBelow disabled={busy} onClick={() => void patch({ ownerId: null }, 'Unassigned')}><UserCheck /></IconButton>
+                  : <IconButton label={work.owner_name ? `Assigned to ${work.owner_name} · take it` : 'Assign to me'} tipBelow disabled={busy} onClick={() => void patch({ ownerId: userId }, 'Assigned to you')}><UserCheck /></IconButton>)}
+                {work && <Menu label="Priority" icon={<Flag />} up={false} tipBelow disabled={busy} items={(['urgent', 'important', 'normal', 'low'] as const).map(p => ({ label: p[0].toUpperCase() + p.slice(1), checked: work.priority === p, onSelect: () => void patch({ priority: p }, `Priority set to ${p}`) }))} />}
+                <IconButton label="Email assistant" tipBelow pressed={assistant} onClick={() => setAssistant(a => !a)} className="text-violet-700 dark:text-violet-300"><Sparkles /></IconButton>
+                <span className="flex-1" />
+                <span className="hidden text-xs text-text-tertiary @4xl:inline">{fullTime(opened.received_at)}</span>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {assistant && <div className="max-h-[50vh] overflow-y-auto"><EmailWorkPanel orgId={orgId} messageId={opened.id} work={work} profiles={detail.profiles ?? []} userId={userId} busy={busy}
+                  onAction={async (action, input) => { const r = await call(action, input); if (r) setNonce(n => n + 1); return r; }} onRefresh={() => void load(opened.id)} onReply={body => replyTo(opened, body)} /></div>}
+
+                <div className="px-6 pb-4 pt-5">
+                  <div className="flex items-start gap-2">
+                    <h2 className="min-w-0 flex-1 text-[22px] font-extrabold leading-snug text-text-primary">{opened.subject || '(No subject)'}</h2>
+                    {work && <IconButton label={work.starred ? 'Starred · click to unstar' : 'Star'} pressed={work.starred} disabled={busy} onClick={() => void patch({ starred: !work.starred }, work.starred ? 'Star removed' : 'Starred')}>
+                      <Star className={work.starred ? 'fill-amber-400 text-amber-500' : ''} /></IconButton>}
+                  </div>
+                  {work?.ai_summary && !assistant && <p className="mt-2 flex items-start gap-2 rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-950 dark:bg-violet-500/10 dark:text-violet-100">
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" aria-hidden /><span className="min-w-0 flex-1">{work.ai_summary}</span>
+                    {PRIORITY_TONE[work.priority] && <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-bold capitalize ${PRIORITY_TONE[work.priority]}`}>{work.priority}</span>}</p>}
+
+                  {/* Who this is, for recruitment. */}
+                  {opened.candidate_id && <div className="mt-3 rounded-xl bg-violet-50 ring-1 ring-inset ring-violet-200 dark:bg-violet-500/10 dark:ring-violet-500/30">
+                    <div className="flex flex-wrap items-center gap-3 px-3.5 py-2.5"><UserRound className="h-[18px] w-[18px] text-violet-700 dark:text-violet-300" aria-hidden />
+                      <p className="min-w-0 flex-1 text-sm font-bold text-violet-950 dark:text-violet-100">{openedParty.label} is a candidate in the system</p>
+                      <button type="button" aria-expanded={showCandidate} onClick={() => setShowCandidate(s => !s)} className={`rounded-lg px-2.5 py-1.5 text-sm font-bold text-violet-800 hover:bg-violet-100 dark:text-violet-200 dark:hover:bg-violet-500/20 ${FOCUS}`}>{showCandidate ? 'Hide details' : 'Show details'}</button></div>
+                    {showCandidate && <div className="border-t border-violet-200 dark:border-violet-500/30"><EmailCandidateContext orgId={orgId} candidateId={opened.candidate_id} contact={openedParty} /></div>}
+                  </div>}
+                  {reviewProfiles.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-primary/5 px-3.5 py-2.5 ring-1 ring-inset ring-primary/25">
+                    <UserPlus className="h-[18px] w-[18px] text-primary" aria-hidden />
+                    <p className="min-w-0 flex-1 text-sm font-bold text-text-primary">CV ready to add: {reviewProfiles.map(p => p.fields.fullName || 'Unnamed').join(', ')}</p>
+                    <button type="button" className={`h-9 rounded-lg bg-primary px-3.5 text-sm font-extrabold text-white hover:bg-primary-dark ${FOCUS}`} onClick={() => setReview(reviewProfiles[0])}>Review and add</button>
+                    <IconButton label="Not a candidate" disabled={busy} onClick={async () => { const r = await call('dismiss-profile', { id: reviewProfiles[0].id }); if (r) { say('Will not be suggested again'); void load(opened.id); setNonce(n => n + 1); } }}><X /></IconButton>
+                  </div>}
+                  {!opened.candidate_id && !reviewProfiles.length && cvFiles.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-surface-elevated px-3.5 py-2.5 ring-1 ring-inset ring-border">
+                    <FileText className="h-[18px] w-[18px] text-text-secondary" aria-hidden />
+                    <p className="min-w-0 flex-1 text-sm font-semibold text-text-primary">This email has a CV attached.</p>
+                    <button type="button" disabled={busy} className={`h-9 rounded-lg px-3.5 text-sm font-extrabold text-primary-dark ring-1 ring-inset ring-primary/40 hover:bg-primary/10 dark:text-primary ${FOCUS}`} onClick={() => void readCv()}>Read CV and add</button>
+                  </div>}
+                </div>
+
+                <ol aria-label="Emails in this conversation" className="space-y-3 px-6 pb-4">
+                  {thread.map(m => {
+                    const who = party(m.sender), isOpen = m.id === opened.id;
+                    return <li key={m.id} className={isOpen ? '' : 'rounded-xl ring-1 ring-inset ring-border-subtle'}>
+                      {isOpen ? <div>
+                        <div className="flex items-start gap-3">
+                          <InitialsAvatar name={who.initialsOf} />
+                          <div className="min-w-0 flex-1">
+                            <p className="flex flex-wrap items-baseline gap-x-2"><span className="font-bold text-text-primary">{who.label}</span>{who.name && <span className="text-sm text-text-secondary">&lt;{who.address}&gt;</span>}</p>
+                            <p className="truncate text-sm text-text-secondary" title={`To ${m.recipient}`}>To {m.recipient} · {fullTime(m.received_at)}</p>
+                          </div>
+                          {m.direction === 'incoming' && <IconButton label={canSend ? `Reply to ${who.label}` : 'Replying needs a mailbox that can send'} disabled={!canSend} onClick={() => replyTo(m)}><Reply /></IconButton>}
+                          <IconButton label="Forward" disabled={!canSend} onClick={() => forward(m)}><Forward /></IconButton>
+                        </div>
+                        <div className="pl-[3.25rem]"><EmailBody text={m.body} /></div>
+                        {m.last_error && <p className="mt-2 pl-[3.25rem] text-sm text-red-700 dark:text-red-300">{m.last_error}</p>}
+                      </div> : <button type="button" onClick={() => void openMessage(m.id)} className={`flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left ${FOCUS} rounded-xl`}>
+                        <span className="w-40 shrink-0 truncate text-sm font-semibold text-text-primary">{who.label}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm text-text-secondary">{m.body.replace(/\s+/g, ' ').slice(0, 200)}</span>
+                        <span className="shrink-0 text-xs text-text-tertiary">{listTime(m.received_at)}</span>
+                      </button>}
+                    </li>;
+                  })}
+                </ol>
+
+                {openedIncoming && <div className="px-6 pb-4 pl-[4.75rem]">
+                  {fileList === null && <p className="flex items-center gap-2 text-sm text-text-secondary"><Spinner />Checking for attachments…</p>}
+                  {files && files.id === openedId && files.error && <p className="text-sm text-text-secondary">Attachments could not be listed: {files.error}</p>}
+                  {fileList && fileList.length > 0 && <>
+                    <p className="mb-2 text-xs font-bold uppercase tracking-[0.05em] text-text-secondary">{fileList.length === 1 ? '1 attachment' : `${fileList.length} attachments`}</p>
+                    <ul className="flex flex-wrap gap-2">{fileList.map(f => {
+                      const e = ext(f.name);
+                      return <li key={f.id} className="flex max-w-full items-center gap-2.5 rounded-xl py-1.5 pl-2.5 pr-1 ring-1 ring-inset ring-border">
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${EXT_TONE[e] ?? 'bg-surface-elevated text-text-secondary'}`}>{e || 'FILE'}</span>
+                        <span className="min-w-0"><span className="block max-w-56 truncate text-sm font-semibold text-text-primary" title={f.name}>{f.name}</span><span className="block text-xs text-text-secondary">{size(f.size)}</span></span>
+                        <a href={`${ENDPOINT}${qs({ orgId, view: 'attachment', id: opened.id, attachmentId: f.id })}`} download={f.name} aria-label={`Download ${f.name}`}
+                          className={`group relative inline-flex h-9 w-9 items-center justify-center rounded-[10px] text-text-secondary hover:bg-surface-elevated hover:text-text-primary ${FOCUS}`}>
+                          <Download className="h-[18px] w-[18px]" aria-hidden /><Tip label="Download" />
+                        </a>
+                      </li>;
+                    })}</ul>
+                  </>}
+                </div>}
+
+                <div className="space-y-3 px-6 pb-6 pl-[4.75rem]">
+                  {opened.status === 'draft' && opened.created_by === userId && <button type="button" className={BTN_PRIMARY} onClick={() => void reopenDraft(opened)}>Open draft</button>}
+                  {opened.status === 'scheduled' && opened.created_by === userId && <div className="flex flex-wrap items-center gap-3 rounded-xl bg-sky-50 p-3 dark:bg-sky-500/10">
+                    <CalendarClock className="h-5 w-5 text-sky-700 dark:text-sky-300" aria-hidden />
+                    <p className="min-w-0 flex-1 text-sm font-semibold text-text-primary">Waiting to be sent at the time you chose.</p>
+                    <button type="button" className={BTN_PRIMARY} disabled={busy} onClick={async () => { const r = await call<{ message: RecruitmentEmail }>('unschedule', { id: opened.id }); if (r) { say('Back in Drafts'); setNonce(n => n + 1); setDetail(null); } }}>Cancel and edit</button>
+                  </div>}
+                  {['unknown', 'sending', 'failed'].includes(opened.status) && <div className="space-y-2 rounded-xl bg-amber-50 p-3 dark:bg-amber-500/10">
+                    <p className="text-sm text-text-primary">Sending was not confirmed. Look in this mailbox’s Sent folder in Zoho, then tell us what you found.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" className={BTN_PRIMARY} disabled={busy} onClick={async () => { const r = await call<{ message: RecruitmentEmail }>('resolve', { id: opened.id, resolution: 'sent' }); if (r) { void load(opened.id); setNonce(n => n + 1); } }}>It was sent</button>
+                      <button type="button" className="h-10 rounded-xl px-3.5 text-sm font-bold ring-1 ring-inset ring-border" disabled={busy} onClick={async () => { const r = await call<{ message: RecruitmentEmail }>('resolve', { id: opened.id, resolution: 'not_sent' }); if (r) { void load(opened.id); setNonce(n => n + 1); } }}>It was not sent</button>
+                    </div>
+                  </div>}
+                  {openedIncoming && canSend && <>
+                    <div className="flex flex-wrap gap-2">{QUICK.map(t => <button key={t} type="button" onClick={() => replyTo(opened, t)}
+                      className={`h-9 rounded-full bg-surface px-3.5 text-sm font-semibold text-primary-dark ring-1 ring-inset ring-primary/30 hover:bg-primary/5 dark:text-primary ${FOCUS}`}>{t}</button>)}</div>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => replyTo(opened)} className={`inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-bold text-text-primary ring-1 ring-inset ring-border hover:bg-surface-elevated ${FOCUS}`}><Reply className="h-4 w-4" aria-hidden />Reply</button>
+                      <button type="button" onClick={() => forward(opened)} className={`inline-flex h-10 items-center gap-2 rounded-full px-4 text-sm font-bold text-text-primary ring-1 ring-inset ring-border hover:bg-surface-elevated ${FOCUS}`}><Forward className="h-4 w-4" aria-hidden />Forward</button>
+                    </div>
+                  </>}
+                </div>
+              </div>
+            </>}
+          </article>
+        </>}
       </div>
     </div>
 
-    <Dialog open={Boolean(draft)} onClose={() => { if (!busy) { setDraft(null); setReview(null); } }} title={review ? 'Review email before sending' : 'Write email'} labelId="email-compose-title" size="lg">
-      {errorMessage}
-      {draft && <div className="space-y-3">
-        {review ? <>
-          <p className="break-words text-sm">From: {review.sender}<br />To: {review.recipient}</p><label className="block"><span className={LABEL}>Subject</span><input className={FIELD+' w-full'} disabled={busy || review.status!=='draft'} maxLength={250} value={draft.subject} onChange={e=>setDraft({...draft,subject:e.target.value})}/></label>
-          <label className="block"><span className={LABEL}>Message</span><textarea className={FIELD+' min-h-48 w-full py-2'} disabled={busy || review.status!=='draft'} maxLength={20000} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/></label>
-          <p className='text-sm'>{mailDefaults.template?.buttonLabel || 'Reply to recruitment'} · mailto:{review.sender}</p>
-          {review.last_error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{review.last_error} Close this preview and open the outgoing email to resolve its status.</p>}
-          <div className="flex flex-wrap gap-x-2 gap-y-2"><button type="button" className={BTN_PRIMARY} disabled={busy || review.status !== 'draft'} onClick={() => void send()}>Send email</button></div>
-        </> : <>
-          <label className="block"><span className={LABEL}>Subject</span><input aria-label="Email subject" className={`${FIELD} mt-1 w-full`} maxLength={250} value={draft.subject} disabled={busy} onChange={e => setDraft({ ...draft, subject: e.target.value })} /></label>
-          <label className="block"><span className={LABEL}>Message</span><textarea rows={8} aria-label="Email message" className={`${FIELD} mt-1 min-h-48 w-full py-2`} maxLength={20000} value={draft.body} disabled={busy} onChange={e => setDraft({ ...draft, body: e.target.value })} /></label>
-          <button type="button" className={BTN_PRIMARY} disabled={busy || !draft.subject.trim() || !draft.body.trim()} onClick={async () => { const r = await call<{ message: RecruitmentEmail }>('draft', { ...draft }); if (r) setReview(r.message); }}>Save draft and review</button>
-          <p className="text-xs text-text-secondary">Plain text, one recipient. Saving a draft sends nothing.</p>
-        </>}
-      </div>}
+    {compose && <MailComposer key={compose.key} orgId={orgId} start={compose} boxes={sendBoxes} boxId={sendBoxes.some(b => b.id === boxId) ? boxId : sendBoxes[0]?.id ?? ''} company={company}
+      onClose={() => setCompose(null)} onSaved={note => { say(note); setNonce(n => n + 1); }}
+      onSent={m => { setCompose(null); setNonce(n => n + 1); say(m.status === 'sent' ? `Sent to ${m.recipient}` : 'Sending was not confirmed. Check it in Sent.'); if (opened) void load(opened.id); }} />}
+
+    {toast && <div role="status" className="fixed bottom-6 left-6 z-[70] max-w-[min(32rem,calc(100vw-3rem))] rounded-xl bg-[#171b22] px-4 py-3 text-sm font-semibold text-white shadow-[0_12px_30px_-10px_rgba(16,24,40,.4)]">{toast}</div>}
+
+    <Dialog open={settingsOpen} onClose={() => { setSettingsOpen(false); setNonce(n => n + 1); }} title="Mailbox settings" labelId="inbox-settings" size="lg">
+      <div className="space-y-5">
+        {box && <div className="flex flex-wrap items-center gap-3 rounded-xl bg-surface-elevated p-3">
+          <span className="min-w-0 flex-1 text-sm"><strong>{box.address}</strong><br /><span className="text-text-secondary">Reading folder: {box.folder_name || 'not chosen yet'}{box.email_last_error ? ` · ${box.email_last_error}` : ''}</span></span>
+          <Toggle checked={Boolean(box.email_auto_sync)} label="Check for new email every 5 minutes" onChange={v => void (async () => { const r = await call('auto-sync', { enabled: v }); if (r) setNonce(n => n + 1); })()} />
+          {(!box.can_send || !box.connected) && <button type="button" className={BTN_PRIMARY} onClick={() => void connect(true)}>Connect for sending</button>}
+        </div>}
+        <MailPanel orgId={orgId} onImported={() => setNonce(n => n + 1)} />
+        <ProviderConnections orgId={orgId} />
+      </div>
     </Dialog>
-    <Dialog open={Boolean(request)} onClose={() => { if (!busy) setRequest(null); }} title="Review hiring request draft" labelId="email-request-title" size="lg">
-      {errorMessage}{request && <div className="space-y-3">
-        <p className="text-sm text-text-secondary">You will raise this draft under your login. The email sender is recorded as the source, not treated as an authorised requester. Submission and approvals happen in Requisitions.</p>
-        {([['roleTitle', 'Designation / role', 'text', 120], ['department', 'Department', 'text', 80], ['location', 'Location', 'text', 80], ['positions', 'Number of openings', 'number', undefined], ['budgetMaxCtc', 'Maximum annual CTC (₹)', 'number', undefined]] as const).map(([field, label, type, maxLength]) => <label key={field} className="block"><span className={LABEL}>{label}</span><input aria-label={label} type={type} maxLength={maxLength} className={`${FIELD} mt-1 w-full`} disabled={busy} value={request[field]} onChange={e => setRequest({ ...request, [field]: e.target.value })} /></label>)}
-        <label className="block"><span className={LABEL}>Reason / email details</span><textarea aria-label="Hiring request reason" maxLength={4000} className={`${FIELD} mt-1 min-h-36 w-full py-2`} disabled={busy} value={request.justification} onChange={e => setRequest({ ...request, justification: e.target.value })} /></label>
-        <button type="button" className={BTN_PRIMARY} disabled={busy || !request.roleTitle.trim()} onClick={() => void saveRequest()}>Create draft only</button>
-      </div>}
-    </Dialog>
+
+    {review && opened && <RecordForm key={`${review.id}:${review.version}`} orgId={orgId} record={null} open onClose={() => setReview(null)} title="Review CV before adding"
+      draftKey={`email-profile:${review.id}:${review.version}`} initialInput={review.fields}
+      create={async (fields: CandidateInput) => api<{ record: CandidateRecord }>(ENDPOINT, { json: { orgId, action: 'publish-profile', id: review.id, version: review.version, fields } })}
+      onSaved={() => { setReview(null); say('Candidate profile created'); void load(opened.id); setNonce(n => n + 1); }} />}
+
+    {busy && <span className="sr-only" role="status">Working…</span>}
   </section>;
 }
