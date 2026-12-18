@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
+import { EVIDENCE_BUCKET } from '@/backend/lib/pettyCash/evidence';
 
 export function normalizeRef(ref: string | null | undefined): string {
     if (!ref) return '';
@@ -74,54 +76,8 @@ export async function detectDuplicateExpense(
 
     // 1. Check duplicate receipt file hash if supplied
     if (fileHash) {
-        // Check ONLY against ACTUALLY SAVED EXPENSES (action = 'expense_recorded').
-        // Preliminary OCR scans must NEVER be treated as claimed expenses!
-        const { data: actMatches } = await supabaseAdmin
-            .from('petty_cash_activity')
-            .select('request_id, metadata, request:petty_cash_requests(request_no)')
-            .eq('organization_id', organizationId)
-            .eq('action', 'expense_recorded')
-            .limit(100);
-
-        if (actMatches && actMatches.length > 0) {
-            const hashMatches = actMatches.filter(a => {
-                const meta = (a.metadata || {}) as any;
-                const hashes: string[] = Array.isArray(meta.file_hashes) ? meta.file_hashes : [];
-                if (meta.file_hash) hashes.push(meta.file_hash);
-                return hashes.includes(fileHash);
-            });
-
-            if (hashMatches.length > 0) {
-                // Verify whether the matching expense is still active (not withdrawn or rejected)
-                const expenseIds = hashMatches.map(a => (a.metadata as any)?.expense_id).filter(Boolean);
-                let isStillActive = true;
-                let activeReqNo = '';
-
-                if (expenseIds.length > 0) {
-                    const { data: activeExpenses } = await supabaseAdmin
-                        .from('petty_cash_expenses')
-                        .select('id, request_id, review_status, request:petty_cash_requests(request_no)')
-                        .in('id', expenseIds)
-                        .not('review_status', 'in', '(rejected,withdrawn)');
-
-                    if (!activeExpenses || activeExpenses.length === 0) {
-                        // All prior claims using this receipt were withdrawn or rejected
-                        isStillActive = false;
-                    } else {
-                        activeReqNo = (activeExpenses[0].request as any)?.request_no || 'another request';
-                    }
-                }
-
-                if (isStillActive) {
-                    const reqNo = activeReqNo || (hashMatches[0].request as any)?.request_no || 'another request';
-                    return {
-                        isDuplicate: true,
-                        reason: `This exact receipt image was already claimed and saved in request ${reqNo}. Re-uploading duplicate receipts is prevented.`,
-                        matchedRequestNo: reqNo,
-                    };
-                }
-            }
-        }
+        const claimed = await findClaimedReceipt(organizationId, [fileHash], excludeExpenseId);
+        if (claimed) return claimed;
     }
 
     // Fetch existing active expenses for this organization (excluding rejected and withdrawn)
@@ -270,4 +226,126 @@ export async function findReusedReceipt(documents: unknown): Promise<string | nu
     if (!docExpense || ['rejected', 'withdrawn'].includes(docExpense.review_status)) return null;
     const reqNo = (existingDoc.request as { request_no?: string } | null)?.request_no || 'another request';
     return `Duplicate receipt file: '${existingDoc.file_name}' was already claimed for an expense in ${reqNo}. Reusing bills/receipts is blocked.`;
+}
+
+/**
+ * The exact bill file (by its sha256) already backs a saved expense that is not rejected or withdrawn → block.
+ * Only saved expenses count ('expense_recorded'); a scan that was never saved is not a claim.
+ */
+export async function findClaimedReceipt(organizationId: string, hashes: string[], excludeExpenseId?: string | null): Promise<DuplicateCheckResult | null> {
+    type Row = { metadata: { expense_id?: string } | null; request: { request_no?: string } | { request_no?: string }[] | null };
+    for (const hash of hashes) {
+        const rows: Row[] = [];
+        // file_hashes: what the save route records; file_hash: the older single-value form.
+        for (const shape of [{ file_hashes: [hash] }, { file_hash: hash }]) {
+            const { data } = await supabaseAdmin
+                .from('petty_cash_activity')
+                .select('metadata, request:petty_cash_requests(request_no)')
+                .eq('organization_id', organizationId)
+                .eq('action', 'expense_recorded')
+                .contains('metadata', shape)
+                .limit(20);
+            rows.push(...((data || []) as Row[]));
+        }
+        const expenseIds = rows.map(r => r.metadata?.expense_id).filter((id): id is string => Boolean(id) && id !== excludeExpenseId);
+        if (expenseIds.length === 0) continue;
+        const { data: active } = await supabaseAdmin
+            .from('petty_cash_expenses')
+            .select('id, request:petty_cash_requests(request_no)')
+            .in('id', expenseIds)
+            .not('review_status', 'in', '(rejected,withdrawn)')
+            .limit(1);
+        if (active && active.length > 0) {
+            const request = active[0].request as { request_no?: string } | { request_no?: string }[] | null;
+            const reqNo = (Array.isArray(request) ? request[0]?.request_no : request?.request_no) || 'another request';
+            return {
+                isDuplicate: true,
+                reason: `This exact receipt image was already claimed and saved in request ${reqNo}. Re-uploading duplicate receipts is prevented.`,
+                matchedRequestNo: reqNo,
+            };
+        }
+    }
+    return null;
+}
+
+/**
+ * sha256 of each attached file, read back from storage. The check must not depend on the bill scan having worked
+ * (a failed scan, or a proof uploaded where nothing is scanned, used to skip it). A file that cannot be read is
+ * left out: a storage hiccup must never stop someone saving an expense.
+ */
+export async function hashUploads(organizationId: string, documents: unknown): Promise<string[]> {
+    if (!Array.isArray(documents) || documents.length === 0) return [];
+    const uploadIds = documents.map((d: { upload_id?: string } | null) => d?.upload_id).filter((id): id is string => typeof id === 'string').slice(0, 10);
+    if (uploadIds.length === 0) return [];
+    try {
+        const { data: uploads } = await supabaseAdmin
+            .from('petty_cash_uploads')
+            .select('storage_path')
+            .eq('organization_id', organizationId)
+            .in('id', uploadIds);
+        const hashes = await Promise.all((uploads || []).map(async u => {
+            try {
+                const { data: blob } = await supabaseAdmin.storage.from(EVIDENCE_BUCKET).download(u.storage_path);
+                return blob ? createHash('sha256').update(Buffer.from(await blob.arrayBuffer())).digest('hex') : null;
+            } catch { return null; }
+        }));
+        return [...new Set(hashes.filter((h): h is string => Boolean(h)))];
+    } catch (e) {
+        console.warn('Receipt hashing warning:', e);
+        return [];
+    }
+}
+
+export interface BillScan { ref: string | null; amount: number | null; status: string | null }
+
+/** What the bill scan read off these exact files (matched by file hash), newest scan per file. */
+export async function scansOfFiles(requestId: string, hashes: string[]): Promise<BillScan[]> {
+    if (hashes.length === 0) return [];
+    const { data } = await supabaseAdmin
+        .from('petty_cash_activity')
+        .select('metadata')
+        .eq('request_id', requestId)
+        .eq('action', 'vision_ocr_scan')
+        .order('created_at', { ascending: false })
+        .limit(30);
+    const seen = new Set<string>();
+    const scans: BillScan[] = [];
+    for (const row of data || []) {
+        const m = (row.metadata || {}) as { file_hash?: string; extracted_ref?: string | null; extracted_amount?: number | null; extracted_status?: string | null };
+        if (!m.file_hash || !hashes.includes(m.file_hash) || seen.has(m.file_hash)) continue;
+        seen.add(m.file_hash);
+        scans.push({ ref: m.extracted_ref || null, amount: typeof m.extracted_amount === 'number' ? m.extracted_amount : null, status: m.extracted_status || null });
+    }
+    return scans;
+}
+
+/** Records the attached files' hashes (and any note for Accounts) on the expense's own timeline entry. */
+export async function recordReceiptHashes(requestId: string, expenseId: string, hashes: string[], note?: string | null): Promise<void> {
+    if (hashes.length === 0 && !note) return;
+    try {
+        const { data: act } = await supabaseAdmin
+            .from('petty_cash_activity')
+            .select('id, remark, metadata')
+            .eq('request_id', requestId)
+            .eq('action', 'expense_recorded')
+            .eq('metadata->>expense_id', expenseId)
+            .limit(1)
+            .maybeSingle();
+        if (!act) return;
+        const meta = (act.metadata || {}) as { file_hashes?: string[] };
+        await supabaseAdmin
+            .from('petty_cash_activity')
+            .update({
+                // A fuzzy fraud match is saved, not blocked; the remark shows it on the timeline accounts reviews.
+                ...(note ? { remark: `${act.remark || ''} [Fraud Guard: ${note}]`.trim() } : {}),
+                metadata: {
+                    ...meta,
+                    ...(hashes.length > 0 ? { file_hashes: [...new Set([...(Array.isArray(meta.file_hashes) ? meta.file_hashes : []), ...hashes])] } : {}),
+                    ...(note ? { fraud_warning: note } : {}),
+                },
+            })
+            .eq('id', act.id);
+    } catch (e) {
+        console.warn('Metadata linking warning:', e);
+    }
 }

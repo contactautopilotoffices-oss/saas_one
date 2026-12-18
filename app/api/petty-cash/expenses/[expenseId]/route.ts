@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolvePettyCashAccess, isPettyCashAccessError, readOrgId } from '@/backend/lib/pettyCash/access';
 import { pcRequest, pcError, isUuid } from '@/backend/lib/pettyCash/api';
-import { findReusedReceipt } from '@/backend/lib/pettyCash/fraudDetection';
+import { findReusedReceipt, findClaimedReceipt, hashUploads, recordReceiptHashes } from '@/backend/lib/pettyCash/fraudDetection';
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ expenseId: string }> }) {
     const body = await request.json().catch(() => null);
     const access = await resolvePettyCashAccess(request, readOrgId(request, body));
@@ -119,15 +119,24 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (body.action === 'add_bill') {
         const reusedReceipt = await findReusedReceipt(body.documents);
         if (reusedReceipt) return NextResponse.json({ error: reusedReceipt }, { status: 409 });
+        // Same file check as when an expense is saved: a bill already claimed elsewhere cannot be added here.
+        const fileHashes = await hashUploads(access.organizationId, body.documents);
+        const claimed = await findClaimedReceipt(access.organizationId, fileHashes, expenseId);
+        if (claimed) return NextResponse.json({ error: claimed.reason }, { status: 409 });
         const result = await supabaseAdmin.rpc('pc_add_bill', { actor: access.user.id, eid: expenseId, body: { documents: body.documents } });
         if (result.error) return pcError(result.error);
+        await recordReceiptHashes(expense.request_id, expenseId, fileHashes);
         return NextResponse.json({ expense: result.data });
     }
 
     // 4. Correct rejected proof
     if (body.action === 'correct') {
+        const fileHashes = await hashUploads(access.organizationId, body.documents);
+        const claimed = await findClaimedReceipt(access.organizationId, fileHashes, expenseId);
+        if (claimed) return NextResponse.json({ error: claimed.reason }, { status: 409 });
         const result = await supabaseAdmin.rpc('pc_correct_expense', { actor: access.user.id, eid: expenseId, body });
         if (result.error) return pcError(result.error);
+        await recordReceiptHashes(expense.request_id, expenseId, fileHashes);
         return NextResponse.json({ expense: result.data });
     }
 

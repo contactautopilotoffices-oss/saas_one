@@ -26,6 +26,8 @@ export default function ProofUpload({
     const [busy, setBusy] = useState(false);
     const [ocrBusy, setOcrBusy] = useState(false);
     const [error, setError] = useState('');
+    // A bill that could not be read: the person is told, and fills the details in themselves.
+    const [ocrNote, setOcrNote] = useState('');
 
     return (
         <div className="pc-upload space-y-2">
@@ -44,6 +46,7 @@ export default function ProofUpload({
                         setBusy(true);
                         onBusyChange?.(true);
                         setError('');
+                        setOcrNote('');
                         const uploaded = [...value];
                         try {
                             for (const file of files) {
@@ -55,8 +58,8 @@ export default function ProofUpload({
                                 });
                                 uploaded.push(up);
 
-                                // Trigger Vision OCR for payment screenshots or receipts
-                                if (onOcrExtracted && file.type.startsWith('image/')) {
+                                // Read the bill (a photo, a payment screenshot or a PDF) and hand the details to the form
+                                if (onOcrExtracted && (file.type.startsWith('image/') || file.type === 'application/pdf')) {
                                     setOcrBusy(true);
                                     try {
                                         const ocrForm = new FormData();
@@ -68,9 +71,13 @@ export default function ProofUpload({
                                         );
                                         if (ocrRes.ok && ocrRes.data) {
                                             onOcrExtracted(ocrRes.data);
+                                            if (ocrRes.data.amount === null && !ocrRes.data.vendor) setOcrNote(`The details on ${file.name} could not be read. The file is attached; please fill in the details yourself.`);
+                                        } else {
+                                            setOcrNote(`${file.name} is attached, but its details could not be read automatically. Please fill them in yourself.`);
                                         }
                                     } catch (ocrErr) {
                                         console.warn('OCR extraction warning:', ocrErr);
+                                        setOcrNote(`${file.name} is attached, but its details could not be read automatically. Please fill them in yourself.`);
                                     } finally {
                                         setOcrBusy(false);
                                     }
@@ -95,9 +102,10 @@ export default function ProofUpload({
             {ocrBusy && (
                 <p role="status" className="text-xs text-primary font-medium flex items-center gap-1.5">
                     <Sparkles size={14} className="animate-pulse" />
-                    Analyzing receipt with Vision AI…
+                    Reading the bill to fill in the details…
                 </p>
             )}
+            {ocrNote && !ocrBusy && <p role="status" className="text-xs text-amber-700 dark:text-amber-400 font-medium">{ocrNote}</p>}
             {error && <p role="alert" className="text-red-600 text-xs">{error}</p>}
 
             {value.length > 0 && (
@@ -106,7 +114,7 @@ export default function ProofUpload({
                         <span>Attached receipts ({value.length}):</span>
                         <button
                             type="button"
-                            onClick={() => onChange([])}
+                            onClick={() => { setOcrNote(''); onChange([]); }}
                             className="text-[11px] font-bold text-rose-500 hover:text-rose-700 hover:underline"
                         >
                             Clear all

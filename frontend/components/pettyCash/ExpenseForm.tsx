@@ -48,6 +48,8 @@ export default function ExpenseForm({
     const addingBill = !!correction?.bill_pending;
     const [ocrData, setOcrData] = useState<PettyCashOcrData | null>(null);
 
+    // Cash has no reference, and a UPI payment may be saved without its UTR (owner 2026-12-18).
+    const referenceOptional = paymentMode === 'Cash' || paymentMode === 'UPI';
     const effectiveThreshold = proofThreshold ?? 500;
     const spendAmount = Number(amount) || 0;
     const requiresProof = !correction && spendAmount > effectiveThreshold;
@@ -94,10 +96,27 @@ export default function ExpenseForm({
             const matched = PC_CATEGORIES.find(c => c.toLowerCase() === ocr.category_hint?.toLowerCase());
             if (matched) setSelectedCategory(matched);
         }
-        if (ocr.summary) {
-            setDescription(ocr.summary);
-        }
+        // The description is never filled from the bill: only the person knows what the money was for.
     };
+
+    const billUpload = (
+        <ProofUpload
+            org={context.organization_id}
+            requestId={requestId}
+            value={proofs}
+            onChange={newProofs => {
+                setProofs(newProofs);
+                if (newProofs.length === 0) {
+                    setOcrData(null);
+                    setError('');
+                }
+            }}
+            disabled={busy}
+            onBusyChange={setUploading}
+            onOcrExtracted={handleOcrExtracted}
+            label={correction ? 'Replacement bills / receipts' : requiresProof ? 'Bills / receipts / payment screenshots (Required)' : 'Bills / receipts / payment screenshots (Optional)'}
+        />
+    );
 
     return (
         <form
@@ -169,66 +188,15 @@ export default function ExpenseForm({
                 </p>
             ) : (
                 <>
-                    <div className="grid sm:grid-cols-2 gap-3.5">
-                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                            Amount (₹)
-                            <input
-                                className="pc-input mt-1.5"
-                                name="amount"
-                                type="number"
-                                min="0.01"
-                                max={balance}
-                                step="0.01"
-                                value={amount}
-                                onChange={event => setAmount(event.target.value)}
-                                placeholder="0.00"
-                                required
-                            />
-                        </label>
-                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                            Date
-                            <input
-                                className="pc-input mt-1.5"
-                                name="expense_date"
-                                type="date"
-                                value={expenseDate}
-                                max={pettyCashToday()}
-                                onChange={e => setExpenseDate(e.target.value)}
-                                required
-                            />
-                        </label>
-                    </div>
-
-                    {validAmount && (
-                        <p role="status" className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
-                            Remaining after this expense: {inr(remaining)}
-                        </p>
-                    )}
-
-                    {/* Spend Mode Selector: Operation vs Client */}
-                    <div>
-                        <span className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                            Spend Mode / Type <span className="text-rose-500">*</span>
-                        </span>
-                        <div className="pc-tabs">
-                            <button
-                                type="button"
-                                onClick={() => setSpendMode('Operation')}
-                                aria-pressed={spendMode === 'Operation'}
-                                className="pc-tab !py-1.5 !px-3.5 !text-[13px]"
-                            >
-                                <Building2 size={15} /> Operational Spend
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setSpendMode('Client')}
-                                aria-pressed={spendMode === 'Client'}
-                                className="pc-tab !py-1.5 !px-3.5 !text-[13px]"
-                            >
-                                <Users size={15} /> Client Spend
-                            </button>
+                    {/* Bill first: uploading it fills amount, date, vendor, category and payment details below */}
+                    {!billToFollow && !isNoBillActive && (
+                        <div className="p-3.5 rounded-2xl border border-primary/25 bg-primary/5 space-y-2">
+                            <p className="text-xs text-slate-700 dark:text-slate-300">
+                                <strong className="text-slate-900 dark:text-white">Start with the bill.</strong> Upload it and the amount, date, vendor, category and payment details are filled in for you. Check them, then write the description yourself.
+                            </p>
+                            {billUpload}
                         </div>
-                    </div>
+                    )}
 
                     {/* Vision AI OCR Validation Card */}
                     {ocrData && (
@@ -296,6 +264,67 @@ export default function ExpenseForm({
                             )}
                         </div>
                     )}
+
+                    <div className="grid sm:grid-cols-2 gap-3.5">
+                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            Amount (₹)
+                            <input
+                                className="pc-input mt-1.5"
+                                name="amount"
+                                type="number"
+                                min="0.01"
+                                max={balance}
+                                step="0.01"
+                                value={amount}
+                                onChange={event => setAmount(event.target.value)}
+                                placeholder="0.00"
+                                required
+                            />
+                        </label>
+                        <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                            Date
+                            <input
+                                className="pc-input mt-1.5"
+                                name="expense_date"
+                                type="date"
+                                value={expenseDate}
+                                max={pettyCashToday()}
+                                onChange={e => setExpenseDate(e.target.value)}
+                                required
+                            />
+                        </label>
+                    </div>
+
+                    {validAmount && (
+                        <p role="status" className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
+                            Remaining after this expense: {inr(remaining)}
+                        </p>
+                    )}
+
+                    {/* Spend Mode Selector: Operation vs Client */}
+                    <div>
+                        <span className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                            Spend Mode / Type <span className="text-rose-500">*</span>
+                        </span>
+                        <div className="pc-tabs">
+                            <button
+                                type="button"
+                                onClick={() => setSpendMode('Operation')}
+                                aria-pressed={spendMode === 'Operation'}
+                                className="pc-tab !py-1.5 !px-3.5 !text-[13px]"
+                            >
+                                <Building2 size={15} /> Operational Spend
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setSpendMode('Client')}
+                                aria-pressed={spendMode === 'Client'}
+                                className="pc-tab !py-1.5 !px-3.5 !text-[13px]"
+                            >
+                                <Users size={15} /> Client Spend
+                            </button>
+                        </div>
+                    </div>
 
                     <div className="grid sm:grid-cols-2 gap-3.5">
                         <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -367,13 +396,14 @@ export default function ExpenseForm({
                             </select>
                         </label>
                         <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                            Payment reference (required except cash)
+                            {referenceOptional ? 'Payment reference / UTR (optional)' : 'Payment reference (required)'}
                             <input
                                 className="pc-input mt-1.5"
                                 name="payment_ref"
                                 value={paymentRef}
                                 onChange={e => setPaymentRef(e.target.value)}
                                 placeholder="UPI Ref / UTR / Txn ID"
+                                required={!referenceOptional}
                             />
                         </label>
                     </div>
@@ -387,7 +417,7 @@ export default function ExpenseForm({
                     name="description"
                     value={description}
                     onChange={e => setDescription(e.target.value)}
-                    placeholder="Brief explanation of the expense..."
+                    placeholder={correction ? 'Brief explanation...' : 'What was this money spent on? Write it in your own words.'}
                     required
                     maxLength={2000}
                 />
@@ -521,22 +551,7 @@ export default function ExpenseForm({
                 </div>
             ) : (
                 <>
-                    <ProofUpload
-                        org={context.organization_id}
-                        requestId={requestId}
-                        value={proofs}
-                        onChange={newProofs => {
-                            setProofs(newProofs);
-                            if (newProofs.length === 0) {
-                                setOcrData(null);
-                                setError('');
-                            }
-                        }}
-                        disabled={busy}
-                        onBusyChange={setUploading}
-                        onOcrExtracted={handleOcrExtracted}
-                        label={correction ? 'Replacement bills / receipts' : requiresProof ? 'Bills / receipts / payment screenshots (Required)' : 'Bills / receipts / payment screenshots (Optional)'}
-                    />
+                    {correction && billUpload}
 
                     {needsNoBillReason && (
                         <div className="space-y-2">

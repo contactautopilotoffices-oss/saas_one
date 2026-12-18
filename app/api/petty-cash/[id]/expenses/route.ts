@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolvePettyCashAccess, isPettyCashAccessError, readOrgId } from '@/backend/lib/pettyCash/access';
 import { pcRequest, pcError, isUuid } from '@/backend/lib/pettyCash/api';
-import { detectDuplicateExpense, findReusedReceipt } from '@/backend/lib/pettyCash/fraudDetection';
+import { detectDuplicateExpense, findReusedReceipt, findClaimedReceipt, hashUploads, scansOfFiles, recordReceiptHashes, normalizeRef } from '@/backend/lib/pettyCash/fraudDetection';
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     const body = await request.json().catch(() => null);
@@ -13,11 +13,23 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const req = await pcRequest(access, id);
     if (!req || req.requester_id !== access.user.id) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-    const paymentRef = typeof body.payment_ref === 'string' ? body.payment_ref.trim() : '';
+    const typedRef = typeof body.payment_ref === 'string' ? body.payment_ref.trim() : '';
     const paymentMode = typeof body.payment_mode === 'string' ? body.payment_mode : 'Cash';
     const amount = Number(body.amount);
     const vendor = typeof body.vendor === 'string' ? body.vendor.trim() : '';
     const expenseDate = typeof body.expense_date === 'string' ? body.expense_date : '';
+
+    // The attached files themselves are fingerprinted here, so this does not depend on the bill scan having worked.
+    const fileHashes = await hashUploads(access.organizationId, body.documents);
+    const claimed = await findClaimedReceipt(access.organizationId, fileHashes);
+    if (claimed) return NextResponse.json({ error: claimed.reason }, { status: 409 });
+
+    // What the scan read off these exact files. The UTR is optional for UPI, so a UTR printed on the bill is kept and
+    // checked even when the box was left empty; otherwise clearing the box would switch the duplicate check off.
+    const scans = await scansOfFiles(id, fileHashes);
+    const scannedRef = paymentMode !== 'Cash' ? (scans.find(s => s.ref && normalizeRef(s.ref).length >= 4)?.ref || '') : '';
+    const paymentRef = typedRef || scannedRef;
+    if (!typedRef && scannedRef) body.payment_ref = scannedRef;
 
     // Multi-layer fraud and duplicate prevention check
     const dupCheck = await detectDuplicateExpense({
@@ -36,53 +48,27 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         }, { status: 409 });
     }
 
+    // Notes for Accounts: saved, never blocked (a scan can misread a bill).
+    const notes: string[] = dupCheck.warning ? [dupCheck.warning] : [];
+    if (typedRef && scannedRef && normalizeRef(typedRef) !== normalizeRef(scannedRef)) {
+        const onBill = await detectDuplicateExpense({ organizationId: access.organizationId, paymentRef: scannedRef, paymentMode });
+        if (onBill.isDuplicate) return NextResponse.json({ error: onBill.reason }, { status: 409 });
+        notes.push(`The UTR typed ('${typedRef}') is not the one read from the bill ('${scannedRef}').`);
+    }
+    if (scans.some(s => s.status === 'FAILED')) notes.push('The payment screenshot looks like a failed or declined payment.');
+    const billTotal = scans.length > 0 && scans.every(s => s.amount !== null) ? scans.reduce((sum, s) => sum + (s.amount || 0), 0) : null;
+    if (billTotal !== null && Number.isFinite(amount) && amount > billTotal + 0.5) notes.push(`Claimed ₹${amount}, but the attached bill${scans.length > 1 ? 's add up to' : ' shows'} ₹${billTotal}.`);
+    const note = notes.join(' ') || null;
+
     // Check if uploaded document was already attached to an active expense
     const reusedReceipt = await findReusedReceipt(body.documents);
     if (reusedReceipt) return NextResponse.json({ error: reusedReceipt }, { status: 409 });
 
     const { data, error } = await supabaseAdmin.rpc('pc_expense', { actor: access.user.id, rid: id, body });
-    if (!error && data) {
-        try {
-            const { data: recentScans } = await supabaseAdmin
-                .from('petty_cash_activity')
-                .select('metadata')
-                .eq('request_id', id)
-                .eq('action', 'vision_ocr_scan')
-                .order('created_at', { ascending: false })
-                .limit(5);
-
-            const fileHashes = (recentScans || [])
-                .map(s => (s.metadata as any)?.file_hash)
-                .filter(Boolean);
-
-            if (fileHashes.length > 0 || dupCheck.warning) {
-                const { data: lastAct } = await supabaseAdmin
-                    .from('petty_cash_activity')
-                    .select('id, remark, metadata')
-                    .eq('request_id', id)
-                    .eq('action', 'expense_recorded')
-                    .eq('metadata->>expense_id', (data as { id: string }).id)
-                    .limit(1)
-                    .maybeSingle();
-
-                if (lastAct) {
-                    // A fuzzy fraud match is saved, not blocked; the remark shows it on the timeline accounts reviews.
-                    await supabaseAdmin
-                        .from('petty_cash_activity')
-                        .update({
-                            ...(dupCheck.warning ? { remark: `${lastAct.remark || ''} [Fraud Guard: ${dupCheck.warning}]`.trim() } : {}),
-                            metadata: {
-                                ...((lastAct.metadata as any) || {}),
-                                ...(fileHashes.length > 0 ? { file_hashes: fileHashes } : {}),
-                                ...(dupCheck.warning ? { fraud_warning: dupCheck.warning } : {}),
-                            }
-                        })
-                        .eq('id', lastAct.id);
-                }
-            }
-        } catch (e) {
-            console.warn('Metadata linking warning:', e);
-        }
+    // A UPI expense without a UTR is accepted once sql/petty_cash_expense_rules.sql has been run on the database.
+    if (error && /Payment details required/i.test(error.message) && paymentMode === 'UPI' && !paymentRef) {
+        return NextResponse.json({ error: 'This database still needs a UTR for UPI. Enter the UTR for now, or ask an admin to run sql/petty_cash_expense_rules.sql in Supabase.' }, { status: 409 });
     }
-    return error ? pcError(error) : NextResponse.json({ expense: data, ...(dupCheck.warning ? { warning: dupCheck.warning } : {}) }, { status: 201 });
+    if (!error && data) await recordReceiptHashes(id, (data as { id: string }).id, fileHashes, note);
+    return error ? pcError(error) : NextResponse.json({ expense: data, ...(note ? { warning: note } : {}) }, { status: 201 });
 }
