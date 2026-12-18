@@ -4,7 +4,11 @@ import React, { useEffect, useState } from 'react';
 import type { MessagePreview, MessageEdits } from '@/backend/lib/candidates/message-edits';
 import { MessagePreviewEditor } from './MessagePreviewEditor';
 import { Send } from 'lucide-react';
-import { isSelectionStage, oneLine, STAGE_MESSAGE_MAX, type StageDef } from '@/backend/lib/candidates/stage-list';
+import { stageNotification, type OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
+import { workflowStages } from '@/backend/lib/candidates/pipeline-workflow';
+import { useWorkflowBoard } from './PipelineWorkflows';
+import { useStages, stagesFailed } from './stage-ui';
+import { findStage, isSelectionStage, oneLine, STAGE_MESSAGE_MAX, type StageDef } from '@/backend/lib/candidates/stage-list';
 import type { CampaignSummary } from '@/backend/lib/candidates/outreach-campaigns';
 import type { CandidateRecord, OutreachPreview, StageNotification } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
@@ -127,13 +131,36 @@ export function OutreachBody({ orgId, record, positionId, stage, notification, o
     );
 }
 
-export function OutreachDialog({ positionTitle, remark, onClose, ...update }: UpdateProps & {
+type DialogProps = Omit<UpdateProps, 'stage' | 'notification'> & {
     positionTitle: string; remark: string | null; onClose: () => void;
-}) {
+    stage: StageDef | string; notification?: StageNotification;
+};
+
+export function OutreachDialog({ positionTitle, remark, onClose, stage, notification, ...update }: DialogProps) {
+    const { orgId, positionId, record } = update;
+    const list = useStages(orgId);
+    const board = useWorkflowBoard(orgId, typeof stage === 'string' ? positionId : undefined, 0, 0);
+    const applied = board?.data?.applied;
+    const current = typeof stage !== 'string' ? stage : board?.data && list
+        ? findStage(applied ? workflowStages(applied.steps, list.stages) : list.stages, stage) : null;
+    const needsSettings = !notification && current?.kind === 'rejected';
+    const [settings, setSettings] = useState<{ template?: string | null; error?: string }>();
+    useEffect(() => {
+        if (!needsSettings) return;
+        const ctrl = new AbortController();
+        void api<{ settings: OutreachSettings }>('/api/candidates/outreach/settings' + qs({ orgId }), { signal: ctrl.signal }).then(res => {
+            if (!ctrl.signal.aborted) setSettings(res.ok ? { template: res.data.settings.rejectionEmailTemplateId } : { error: res.error });
+        });
+        return () => ctrl.abort();
+    }, [orgId, needsSettings]);
+    const error = board?.error || settings?.error || (stagesFailed(orgId) && 'Could not load the stage settings.');
+    const loading = !notification && (!list || (typeof stage === 'string' && !board?.data) || (needsSettings && !settings));
+    const channels = notification ?? (current && !loading && !error ? stageNotification(current, list?.source !== 'legacy', settings?.template ?? null) : null);
     return (
         <Dialog open onClose={onClose} labelId="cand-outreach-title" size="md"
-            title={`Notify ${update.record.fullName}?`} description={[positionTitle, update.stage.name, remark].filter(Boolean).join(' · ')}>
-            <OutreachBody {...update} onSkip={onClose} />
+            title={`Notify ${record.fullName}?`} description={[positionTitle, current?.name, remark].filter(Boolean).join(' \u00b7 ')}>
+            {current && channels ? <OutreachBody {...update} stage={current} notification={channels} onSkip={onClose} />
+                : <p role="status" className="text-sm text-text-secondary">{error || (loading ? 'Loading stage message...' : 'No notification channel is configured for this stage.')}</p>}
         </Dialog>
     );
 }

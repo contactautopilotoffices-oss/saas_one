@@ -11,7 +11,7 @@ import tailwind from '@tailwindcss/postcss';
 
 test('My work defaults correctly, team names stay separate, live refresh works, and scorecards open directly',{timeout:120000},async()=>{
   const root=process.cwd();
-  const bundle=await build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import Hub from './frontend/components/recruitment/workspace/RecruitmentHub';createRoot(document.getElementById('root')).render(<Hub orgId="test-org" tab="overview" setTab={()=>{}} onOpen={()=>{}}/>);`,loader:'tsx',resolveDir:root},bundle:true,write:false,format:'iife',platform:'browser',tsconfig:resolve('tsconfig.json'),define:{'process.env.NODE_ENV':'"development"','process.env':'{}'},plugins:[{name:'test-host',setup(b){
+  const bundle=await build({stdin:{contents:`import React from 'react';import {createRoot} from 'react-dom/client';import Hub from './frontend/components/recruitment/workspace/RecruitmentHub';createRoot(document.getElementById('root')).render(<Hub orgId="test-org" tab={location.search?"interviews":"overview"} setTab={()=>{}} onOpen={()=>{}}/>);`,loader:'tsx',resolveDir:root},bundle:true,write:false,format:'iife',platform:'browser',tsconfig:resolve('tsconfig.json'),define:{'process.env.NODE_ENV':'"development"','process.env':'{}'},plugins:[{name:'test-host',setup(b){
     b.onResolve({filter:/^(next\/navigation|next\/link|.*\/context\/AuthContext)$/},args=>({path:args.path,namespace:'host'}));
     b.onLoad({filter:/.*/,namespace:'host'},args=>({loader:'jsx',resolveDir:root,contents:args.path.includes('AuthContext')?`export const useAuth=()=>({user:{id:'me',email:'sanil@example.test'},membership:{},loading:false});`:args.path==='next/link'?`import React from 'react';export default function Link(p){return <a {...p}/>}`:`export const useRouter=()=>({push(){},replace(){}});export const usePathname=()=>'/recruitment';export const useSearchParams=()=>new URLSearchParams();export const useParams=()=>({orgId:'test-org'});`}));
   }}]});
@@ -24,7 +24,7 @@ test('My work defaults correctly, team names stay separate, live refresh works, 
     for(const width of [1440,390]){
       const page=await browser.newPage({viewport:{width,height:1100},reducedMotion:'reduce'});page.setDefaultTimeout(10000);
       const errors=[];page.on('pageerror',e=>errors.push(e.message));
-      let status='scheduled',reads=0,opened,briefingCalls=0;
+      let dismissed=false,status='scheduled',reads=0,opened,briefingCalls=0;
       const at=new Date(Date.now()+30*60_000).toISOString();
       const own={id:'own',candidateName:'My Future',round:'Technical',positionTitle:'Engineer',at,mode:'online',status,panel:['Sanil']};
       const completed={...own,id:'done',candidateName:'My Completed',status:'done',at:new Date(Date.now()-60*60_000).toISOString()};
@@ -35,9 +35,16 @@ test('My work defaults correctly, team names stay separate, live refresh works, 
       const emails=Array.from({length:9},(_,i)=>({id:`mail-${i+1}`,subject:`Email ${i+1}`,summary:'Review the details in this email before replying.',priority:'important',ownerName:i===0?'Sanil':'Harsh',profiles:0}));
       await page.route('**/api/**',async route=>{
         const path=new URL(route.request().url()).pathname;
+        if(path==='/api/candidates/interviews')return route.fulfill({json:{interviews:[]}});
         if(path==='/api/candidates/dashboard'){
-          reads++;const work={interviews:[{...own,status},completed],scorecardsPending:[ownCard],waiting:[],offersAwaiting:[],emails:emails.slice(0,1)};
-          return route.fulfill({json:{activeCandidates:3,interviewWeek:[],today:{...work,interviews:[...work.interviews,teammate],scorecardsPending:[ownCard,otherCard,...extraCards],emails},myWork:work,myRoleIds:[],myInterviewWeek:[],roles:[],funnel:[],sources:[]}});
+          if(route.request().method()==='PATCH'){
+            const change=route.request().postDataJSON();
+            assert.equal(change.scorecardId,ownCard.id);
+            dismissed=change.dismissed;
+            return route.fulfill({json:{ok:true}});
+          }
+          reads++;const work={interviews:[{...own,status},completed],scorecardsPending:dismissed?[]:[ownCard],scorecardsDismissed:dismissed?[ownCard]:[],waiting:[],offersAwaiting:[],emails:emails.slice(0,1)};
+          return route.fulfill({json:{activeCandidates:3,interviewWeek:[],today:{...work,interviews:[...work.interviews,teammate],scorecardsPending:[...work.scorecardsPending,otherCard,...extraCards],emails},myWork:work,myRoleIds:[],myInterviewWeek:[],roles:[],funnel:[],sources:[]}});
         }
         if(path==='/api/candidates/dashboard/briefing'){briefingCalls++;return route.fulfill({status:404,json:{error:'The Hub no longer asks for a briefing'}});}
         if(path==='/api/candidates/scorecards/open'){opened=route.request().postDataJSON();return route.fulfill({json:{url:'/scorecard-test'}});}
@@ -82,6 +89,20 @@ test('My work defaults correctly, team names stay separate, live refresh works, 
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`Fits ${width}px`);
       await page.getByRole('button',{name:'Open scorecard for My Completed'}).click();
       await page.getByRole('heading',{name:'Scorecard for My Completed'}).waitFor();assert.equal(opened.scorecardId,'card-one');
+      await page.goto('http://127.0.0.1:'+server.address().port+'/recruitment?interviews');
+      const overdue=page.getByRole('region',{name:'Scorecards overdue'});
+      await page.getByRole('button',{name:'Team activity',exact:true}).click();
+      const list=overdue.getByRole('group',{name:'Scorecard list'});
+      await list.waitFor();
+      assert.ok(await list.evaluate(el=>el.scrollHeight>el.clientHeight));
+      assert.equal(await list.getByRole('button',{name:/Dismiss scorecard/}).count(),1);
+      await list.getByRole('button',{name:'Dismiss scorecard for My Completed'}).click();
+      await overdue.getByText('Show dismissed (1)').waitFor();
+      await page.reload();
+      await overdue.getByText('Show dismissed (1)').click();
+      await overdue.getByRole('button',{name:'Restore scorecard for My Completed'}).click();
+      await overdue.getByRole('button',{name:'Open scorecard for My Completed'}).waitFor();
+      assert.equal(await overdue.getByText(/Show dismissed/).count(),0);
       assert.deepEqual(errors,[]);await page.close();
     }
   }finally{await browser?.close();await new Promise(done=>server.close(done));}

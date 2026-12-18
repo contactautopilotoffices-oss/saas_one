@@ -5,6 +5,8 @@ import { Briefcase, Check, CircleHelp, Info, Star, X } from 'lucide-react';
 import { positionFit, type FitVerdict } from '@/backend/lib/candidates/position-fit';
 import { boardColumns, CANDIDATE_APPROVAL_STAGES, canManuallyMoveStage, findStage, connectedMove, nextChoices, reasonNeeded, rejectStageFor, stageGroups, unlistedStage, withReason, type StageDef } from '@/backend/lib/candidates/stage-list';
 import type { CandidateRecord, Interview, Position, PositionMember, Stage, StageNotification } from '@/backend/lib/candidates/types';
+import { workflowStages } from '@/backend/lib/candidates/pipeline-workflow';
+import { useWorkflowBoard } from './PipelineWorkflows';
 import { api, qs } from './api';
 import { formatDate } from './format';
 import { ReadMore } from './CandidateOverview';
@@ -12,7 +14,7 @@ import { ScheduleInterviewForm } from './InterviewScheduler';
 import { OutreachBody } from './OutreachPanel';
 import { BTN_DANGER_FILLED, REMARK_MAX } from './Remarks';
 import { StageChip, StageOptions, useRejectionReasons, useStages } from './stage-ui';
-import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, INPUT, Spinner, Tag, useUi, WELL } from './ui';
+import { Dialog, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, INPUT, Spinner, Tag, useUi, WELL } from './ui';
 
 /*
  * The candidate's panel opened from the Pipeline tab (owner 2026-11-17). The panel knows the position it was opened
@@ -40,6 +42,62 @@ export interface PipelineContext {
     onMoved: () => void;
     /** The person left the position. */
     onRemoved: () => void;
+}
+
+function moveStage(orgId: string, { position, member }: PipelineContext, stage: Stage, why: string | null) {
+    return api<{ member: PositionMember; notification?: StageNotification | null; screening?: { status: string; note: string | null } | null }>(`/api/candidates/positions/${encodeURIComponent(position.id)}/members/${encodeURIComponent(member.id)}`, { method: 'PATCH', json: { orgId, stage, expectedStage: member.stage, ...(why ? { remark: why } : {}) } });
+}
+
+export function MoveToCallsDialog({ orgId, ctx, name, onCancel, onMoved }: {
+    orgId: string; ctx: PipelineContext; name: string; onCancel: () => void; onMoved: () => void;
+}) {
+    const { notify, reportError } = useUi();
+    const list = useStages(orgId);
+    const board = useWorkflowBoard(orgId, ctx.stages ? undefined : ctx.position.id, 0, 0);
+    const applied = board?.data?.applied;
+    const stages = ctx.stages ?? (board?.data && list ? applied ? workflowStages(applied.steps, list.stages) : list.stages : []);
+    const choices = nextChoices(stages, ctx.member.stage);
+    const [selected, select] = useState('');
+    const target = choices.find(s => s.key === selected) ?? choices[0];
+    const [remark, setRemark] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const required = target && (target.needsRemark || reasonNeeded(stages, ctx.member.stage, target.key) === 'back');
+    const move = async () => {
+        if (busy || !target || (required && !remark.trim())) return;
+        setBusy(true);
+        setError('');
+        const res = await moveStage(orgId, ctx, target.key, remark.trim() || null);
+        if (!res.ok) {
+            setBusy(false);
+            setError(res.error);
+            if (res.noAccess) reportError(res);
+            return;
+        }
+        if (res.data.screening?.note) notify(res.data.screening.note, 'error');
+        onMoved();
+    };
+    return <Dialog open labelId="move-for-calls" title={target ? 'Move to ' + target.name + '?' : 'Open Calls'}
+        onClose={() => { if (!busy) onCancel(); }}
+        footer={<>
+            <button type="button" className={BTN_SECONDARY} disabled={busy} onClick={onCancel}>Cancel</button>
+            {target && <button type="button" className={BTN_PRIMARY} disabled={busy || (required && !remark.trim())} onClick={move}>
+                {busy ? <Spinner /> : null}Move &amp; Open Calls
+            </button>}
+        </>}>
+        {target ? <div className="space-y-4 text-sm">
+            <p className="leading-6 text-text-secondary"><strong className="text-text-primary">{name}</strong> is in {findStage(stages, ctx.member.stage)?.name ?? 'Sourced'} for {ctx.position.title}. Move this candidate to {target.name} to open Calls.</p>
+            {choices.length > 1 && <label className="block font-medium">Next stage
+                <select className={INPUT+' mt-1'} value={target.key} disabled={busy} onChange={e=>{select(e.target.value);setError('');}}>
+                    {choices.map(s=><option key={s.key} value={s.key}>{s.name}</option>)}
+                </select>
+            </label>}
+            {required && <label className="block font-medium">Remark (required)
+                <textarea rows={3} maxLength={REMARK_MAX} className={INPUT+' mt-1'} disabled={busy} value={remark} onChange={e=>setRemark(e.target.value)}/>
+            </label>}
+            {error && <p role="alert" className="text-error">{error}</p>}
+        </div> : <p role="status">{board?.error || (!stages.length ? 'Loading hiring stages…' : 'No next stage is available. Check the hiring workflow for this position.')}</p>}
+    </Dialog>;
 }
 
 const daysSince = (iso: string) => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
@@ -85,7 +143,7 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
         const why = need === 'reject' ? withReason(reason, remark) : remark.trim() || null;
         if ((target.needsRemark || need === 'back') && !why) return;
         setBusy(true);
-        const res = await api<{ member: PositionMember; notification?: StageNotification | null; screening?: { status: string; note: string | null } | null }>(`/api/candidates/positions/${encodeURIComponent(position.id)}/members/${encodeURIComponent(member.id)}`, { method: 'PATCH', json: { orgId, stage, expectedStage: member.stage, ...(why ? { remark: why } : {}) } });
+        const res = await moveStage(orgId, ctx, stage, why);
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         if (res.data.screening?.note) notify(res.data.screening.note, 'error');

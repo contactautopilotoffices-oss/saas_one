@@ -10,8 +10,8 @@ import { api, qs } from './api';
 import { formatDate } from './format';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, INPUT, LABEL, Spinner, Tag, useUi, WELL } from './ui';
 
-export default function ScreeningPanel({ orgId, record, onChanged, currentPositionId, onSendApplication, onMoved, readOnly = false }: {
-    readOnly?: boolean; onMoved?: () => void;
+export default function ScreeningPanel({ orgId, record, onChanged, currentPositionId, onSendApplication, onMoved }: {
+    onMoved?: () => void;
     orgId: string; record: CandidateRecord; onChanged?: () => void; currentPositionId?: string;
     onSendApplication?: (positionId: string) => void;
 }) {
@@ -47,7 +47,7 @@ export default function ScreeningPanel({ orgId, record, onChanged, currentPositi
                 {(view.completedAt || view.review) && <Tag tone="success">Screening complete</Tag>}
             </div>
             <Checklist key={JSON.stringify([view.memberId, view.stage, view.version])} view={view} fields={view.questions ?? d.questions}
-                readOnly={readOnly} orgId={orgId} applicationId={record.id} onSaved={moved => {
+                orgId={orgId} applicationId={record.id} onSaved={moved => {
                     setNonce(n => n + 1); onChanged?.(); if (moved) onMoved?.();
                 }} />
             {view.jd && (
@@ -57,8 +57,8 @@ export default function ScreeningPanel({ orgId, record, onChanged, currentPositi
                 </div>
             )}
 
-            {!readOnly && <ScreeningReviewForm key={`${record.id}/${view.positionId}/${view.review?.at ?? ''}`} orgId={orgId} record={record} view={view}
-                onSendApplication={onSendApplication} onSaved={() => { setNonce(n => n + 1); onChanged?.(); }} />}
+            <ScreeningReviewForm key={`${record.id}/${view.positionId}/${view.review?.at ?? ''}`} orgId={orgId} record={record} view={view}
+                onSendApplication={onSendApplication} onSaved={() => { setNonce(n => n + 1); onChanged?.(); }} />
         </section>
     );
 }
@@ -68,8 +68,8 @@ export default function ScreeningPanel({ orgId, record, onChanged, currentPositi
  * bar, a ··· menu on each question to rename or remove it, and "Add question" as the last tile. Typing an answer ticks
  * the question as asked; the tick can still be set or cleared by hand.
  */
-function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
-    view: ScreeningView; fields: ApplicationField[]; readOnly: boolean; orgId: string; applicationId: string; onSaved: (moved: boolean) => void;
+function Checklist({view, fields, orgId, applicationId, onSaved}: {
+    view: ScreeningView; fields: ApplicationField[]; orgId: string; applicationId: string; onSaved: (moved: boolean) => void;
 }) {
     const { notify } = useUi();
     const [items, setItems] = useState<ChecklistItem[]>(() => view.checklist ?? fields.map(q => {
@@ -85,7 +85,7 @@ function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
     const [destination, setDestination] = useState('');
     const choices = view.nextStages ?? [];
     const next = choices.length === 1 ? choices[0] : choices.find(s => s.key === destination);
-    const writable = !readOnly && view.open && !!view.screeningStage && view.stage === view.screeningStage;
+    const writable = view.open && !!view.screeningStage && view.stage === view.screeningStage;
     const asked = items.filter(i => i.asked).length;
     const update = (id: string, patch: Partial<ChecklistItem>) => setItems(all => all.map(i => i.id === id ? {...i, ...patch} : i));
     // A click outside an open ··· menu closes it.
@@ -127,6 +127,11 @@ function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
             {items.length > 0 && <span className="ml-auto rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary-dark dark:text-primary">
                 {asked} of {items.length} asked
             </span>}
+            {writable && items.length > 0 && <button type="button" disabled={asked === items.length}
+                className={`${BTN_GHOST} h-8 text-xs font-semibold disabled:opacity-50`}
+                onClick={() => setItems(all => all.map(item => ({ ...item, asked: true })))}>
+                <Check className="size-4" aria-hidden />Tick all
+            </button>}
         </div>
         {items.length > 0 && <div role="progressbar" aria-label="Screening progress" aria-valuemin={0} aria-valuemax={items.length} aria-valuenow={asked}
             className="h-1.5 overflow-hidden rounded-full bg-border/60">
@@ -183,7 +188,7 @@ function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
             <select className={INPUT} value={destination} onChange={e => setDestination(e.target.value)}>
                 <option value="">Choose next stage</option>{choices.map(s => <option key={s.key} value={s.key}>{s.name}</option>)}
             </select></label>}
-        {!readOnly && view.open && ((view.stage === 'sourced' && view.startNeedsRemark) || (writable && next?.needsRemark)) &&
+        {view.open && ((view.stage === 'sourced' && view.startNeedsRemark) || (writable && next?.needsRemark)) &&
             <label className="block text-sm">Stage change remark<input className={INPUT} value={remark} maxLength={4000}
                 onChange={e => setRemark(e.target.value)} /></label>}
         {writable && <div className="flex flex-wrap gap-2 border-t border-border pt-3">
@@ -191,7 +196,7 @@ function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
             <button type="button" className={BTN_PRIMARY} disabled={items.some(i => !i.label.trim()) || (choices.length > 1 && !next) || (next?.needsRemark && !remark.trim())}
                 onClick={() => void save(true)}><Check className="size-4" aria-hidden />Mark screening done</button>
         </div>}
-        {!readOnly && view.open && view.stage === 'sourced' && view.screeningStage &&
+        {view.open && view.stage === 'sourced' && view.screeningStage &&
             <button type="button" className={BTN_SECONDARY} disabled={view.startNeedsRemark && !remark.trim()} onClick={() => void start()}>Start screening</button>}
     </fieldset>;
 }

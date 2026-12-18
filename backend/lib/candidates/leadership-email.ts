@@ -31,7 +31,7 @@ export function reportCopy(title: string, department: string, round: string, pan
 
 export function leadershipEmail(
   company: string,
-  copy: { title: string; link: string; rows: string[][]; summary?: string },
+  copy: { title: string; link: string; rows: string[][]; body?: string; summary?: string },
   url: string,
 ) {
   if (!validUrl(url) || !/^https?:\/\//i.test(url)) throw Error('Invalid interview link');
@@ -46,6 +46,7 @@ export function leadershipEmail(
 <div style="max-width:540px;margin:auto;background:white;padding:24px;border:1px solid #e1e5e1;border-radius:16px">
 <div style="font-size:13px;font-weight:bold;color:#29624c">${esc(company)} · Recruitment</div>
 <h2 style="margin:14px 0 18px;font-size:22px;line-height:1.3">${esc(copy.title)}</h2>
+${copy.body ? '<p>' + esc(copy.body).replace(/\r?\n/g, '<br>') + '</p>' : ''}
 <table role="presentation" style="border-collapse:collapse;width:100%;font:inherit;border-top:1px solid #e3e6e4;border-bottom:1px solid #e3e6e4">${rows}</table>
 ${copy.summary ? '<p>' + esc(copy.summary) + '</p>' : ''}
 <a style="display:inline-block;background:#232526;color:white;padding:13px 18px;border-radius:9px;text-decoration:none;font-weight:bold;margin-top:18px" href="${esc(url)}">${esc(copy.link)}</a>

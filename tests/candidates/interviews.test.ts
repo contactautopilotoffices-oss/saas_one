@@ -1,4 +1,4 @@
-import {dispatchAlerts} from '../../backend/lib/candidates/leadership';
+import {dispatchAlerts,leadership} from '../../backend/lib/candidates/leadership';
 import { readFileSync } from 'node:fs';
 /**
  * Schedule interview (owner 2026-11-19; migration 20261119000002): the video meeting made for an online interview,
@@ -152,6 +152,17 @@ describe("schedule interview", () => {
     await db.query("update employee_profiles set organization_id=null where id=$1", [later]);
     assert.ok((await interviewPanelPeople(client, ORG)).some(p => p.id === USER && !p.guest));
     assert.deepEqual(await interviewPanelPeople(client, other), []);
+  });
+
+  it("rejects an unknown additional recipient before creating the meeting", async () => {
+    const {deps,log} = fakes();
+    const unknown = crypto.randomUUID();
+    await assert.rejects(scheduleInterview(client, ORG, ME, {
+      applicationId: farah.id, positionId, round: "L1", at: "2026-11-21T11:00", mode: "online",
+      interviewerIds: [PRIYA], leadershipIds: [unknown], leadershipOptions: {extraIds: [unknown]},
+      notify: { whatsapp: false, email: false, interviewers: true },
+    }, deps), /Interview recipients changed/);
+    assert.equal(log.meetings.length, 0);
   });
 
   it("makes the video call, files the interview, moves the person and sends only the invites ticked", async () => {
@@ -469,21 +480,31 @@ describe("schedule interview", () => {
     const notices:string[]=[];
     const run=()=>deliverInterviewReports(client,()=>({...deps,scorecardLink:async()=>null,notifyInApp:async ids=>{notices.push(...ids);}}),Date.now()+30000);
     const visible=async (user:string) => (await db.query("select card_id from recruitment_hiring_interviews($1,$2,false) where interview_id=$3",[ORG,user,interview])).rows.length;
-    await db.query("update recruitment_scorecards set overall=4,comments='Clear and structured',submitted_at=now() where id=$1",[cards.get(PRIYA)]);
+    await db.query("update recruitment_scorecards set overall=4,recommendation='proceed',comments='Clear and structured',submitted_at=now() where id=$1",[cards.get(PRIYA)]);
     await run();
     assert.equal(notices.length,0);
     await db.query("update recruitment_interviews set status='done' where id=$1",[interview]);
     await run();
     assert.equal(notices.length,0);
     assert.equal(await visible(manager),0);
-    await db.query("update recruitment_scorecards set overall=5,comments='Good examples',submitted_at=now() where id=$1",[cards.get(NOMAIL)]);
+    await db.query("update recruitment_scorecards set overall=5,recommendation='hold',comments='Good examples',submitted_at=now() where id=$1",[cards.get(NOMAIL)]);
     await run();
     assert.equal(await visible(manager),2);
     assert.equal(await visible(head),2);
     assert.deepEqual(notices.slice().sort(),[manager,head,hr].sort());
     assert.equal(log.emails.length,3);
     assert.ok(log.emails.every(e=>e.html.includes('Priya') && e.html.includes('Good examples') && e.html.includes('Check tax returns') && e.html.includes(interview)));
-    assert.ok(log.whatsapp.every(w=>w.templateParams.at(-1)?.includes(interview)));
+    assert.ok(log.whatsapp.length);
+    for (const {templateParams, userName} of log.whatsapp) {
+      assert.equal(templateParams.length, 7);
+      assert.equal(templateParams[0], userName);
+      assert.equal(templateParams[3], 'L2');
+      assert.ok(templateParams[4].includes('Priya - 4/5 - Proceed'));
+      assert.ok(templateParams[4].includes('Kunal - 5/5 - Hold'));
+      assert.ok(templateParams[5].includes('Priya: Clear and structured'));
+      assert.ok(templateParams[5].includes('Kunal: Good examples'));
+      assert.equal(templateParams[6], interview);
+    }
     await db.query("update organization_settings set hrms_disabled_notifications=$2 where organization_id=$1",[ORG,JSON.stringify({director_interview_report:["app","whatsapp"]})]);
     await db.query("update recruitment_interviews set report_due_at=date_trunc('milliseconds',now()) where id=$1",[interview]);
     await run();
@@ -499,11 +520,21 @@ describe("schedule interview", () => {
     assert.equal((await saveRules()).data,true);
     assert.equal((await saveRules()).data,false);
     await db.query("update organization_settings set recruitment_config=recruitment_config-'hrRules' where organization_id=$1",[ORG]);
-    await fileInterview(client,ORG,ME,{id:eventId,candidateId:farah.candidateId,applicationId:farah.id,positionId,round:"L3",atLocal:"2026-11-22T15:00",mode:"in_person",venue:"Mumbai",interviewers:[{id:PRIYA,name:"Priya"}],joinPath:null,leadershipIds:[head,manager]});
+    const recipients = await leadership(client,ORG,'Accounts',[PRIYA,manager,crypto.randomUUID()]);
+    assert.deepEqual(recipients.map(p=>p.id).sort(),[head,PRIYA].sort());
+    assert.equal(recipients.find(p=>p.id===PRIYA)?.automatic,false);
+    await fileInterview(client,ORG,ME,{id:eventId,candidateId:farah.candidateId,applicationId:farah.id,positionId,round:"L3",atLocal:"2026-11-22T15:00",mode:"in_person",venue:"Mumbai",interviewers:[{id:PRIYA,name:"Priya"}],joinPath:null,leadershipIds:[head,manager,PRIYA],leadershipOptions:{extraIds:[PRIYA],whatsapp:'Meet {{candidate}} at {{time}}',email:{subject:"New {{round}}",body:"Review <{{role}}>",buttonLabel:"Open brief"}}});
     const alerts=()=>dispatchAlerts(client,()=>({...deps,scorecardLink:async()=>null,notifyInApp:async ids=>{notices.push(...ids)}}),Date.now()+30000,eventId);
     await Promise.all([alerts(),alerts()]);
     await alerts();
-    assert.deepEqual(notices.slice(3),[head]);
+    assert.deepEqual(notices.slice(3).sort(),[head,PRIYA].sort());
+    const alert = log.whatsapp.at(-1);
+    assert.equal(alert?.templateParams.length,9);
+    assert.equal(alert?.templateParams[8],eventId);
+    assert.equal(alert?.templateParams[7],'Meet Farah Naik at 3:00 pm (IST)');
+    assert.equal(alert?.templateParams[0],'Head Test');
+    assert.ok(!alert?.templateParams.join(' ').includes('https://'));
+    for (const part of ["New L3","Review &lt;","Open brief"]) assert.ok(log.emails.at(-1)!.html.includes(part));
     assert.ok(log.emails.at(-1)?.html.includes('/interview-brief/'+eventId));
     await db.query("update recruitment_interviews set at=at+interval '1 hour',at_local='2026-11-22T16:00' where id=$1",[eventId]);
     const failEmail=async()=>{throw Error('offline')};
@@ -513,12 +544,13 @@ describe("schedule interview", () => {
     assert.equal(log.emails.length,sent);
     await db.query("update event_outbox set payload=jsonb_set(payload,'{due_at}',to_jsonb(''::text)) where entity_id=$1 and status='retry'",[eventId]);
     await alerts();
-    assert.equal(log.emails.length,sent+1);
+    assert.equal(log.emails.length,sent+2);
+    assert.match(log.emails.at(-1)!.html,/Interview rescheduled/);
     await db.query("update recruitment_interviews set status='cancelled' where id=$1",[eventId]);
     await alerts();
-    assert.deepEqual(notices.slice(3),[head,head,head]);
+    assert.deepEqual(notices.slice(3).sort(),[head,head,head,PRIYA,PRIYA,PRIYA].sort());
     const history=await db.query("select meta from candidate_actions where candidate_id=$1 and meta->>'kind'='delivery' and meta->>'event' like 'Interview cancelled%'",[farah.candidateId]);
-    assert.equal(history.rows.length,3);
+    assert.equal(history.rows.length,5);
   });
 
 });

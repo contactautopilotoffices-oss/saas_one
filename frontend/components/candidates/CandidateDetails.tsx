@@ -2,7 +2,7 @@
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ExitRehireStatus } from './ExitRehireStatus';
-import { Ban, Briefcase, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, ExternalLink, FileText, Handshake, History, LayoutGrid, Mail, MapPin, MoreHorizontal, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, Send, Unlink, Upload } from 'lucide-react';
+import { Ban, Check, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, ExternalLink, FileText, Handshake, History, LayoutGrid, Mail, MapPin, MoreHorizontal, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, Send, Unlink, Upload } from 'lucide-react';
 import { markKeywords } from '@/backend/lib/candidates/snippet';
 import {
     BLACKLIST_REASON_LABELS, BLACKLIST_REASONS, MATCH_REASON_LABELS, RECORD_STATUSES, STATUS_LABELS, TEXT_STATUS_LABELS,
@@ -12,7 +12,6 @@ import { api, qs } from './api';
 import { positionDesignation } from '@/backend/lib/candidates/position-designation';
 import { Calculator } from 'lucide-react';
 import { PersonalCalculator } from './PersonalCalculator';
-import ScreeningPanel from './ScreeningPanel';
 import CallsTab from './CallsTab';
 import AssignmentsTab from './AssignmentsTab';
 import { ClearActivityButton, MessageLog, RemoveDataButton } from './PrivacyControls';
@@ -20,12 +19,15 @@ import AssessmentSender from './AssessmentSender';
 import { formatDate, formatMonths, STATUS_DOT } from './format';
 import { InterviewsList } from './InterviewScheduler';
 import { StageChip, useStages } from './stage-ui';
-import { findStage, unlistedStage } from '@/backend/lib/candidates/stage-list';
-import { PipelineStrip, PositionFitCard, type PipelineContext } from './PipelineContext';
+import { useWorkflowBoard } from './PipelineWorkflows';
+import { workflowInterviewRounds, workflowStages } from '@/backend/lib/candidates/pipeline-workflow';
+import { findStage, unlistedStage, type StageDef } from '@/backend/lib/candidates/stage-list';
+import { MoveToCallsDialog, PipelineStrip, PositionFitCard, type PipelineContext } from './PipelineContext';
 import { ActivityTimeline, BlacklistedTag, CandidateRemarks, BTN_DANGER_FILLED, REMARK_MAX, statusNeedsRemark } from './Remarks';
 import { JobApplicationTag, RoundAvatar } from './ResultCard';
 import { DetailTile, DrawerHead } from './drawer-kit';
 import SourceProfile from './SourceProfile';
+import { OutreachDialog } from './OutreachPanel';
 import BulkOutreachDialog from './BulkOutreachDialog';
 import { CandidateApplications, CandidateOverviewDetails, CandidateScorecards } from './CandidateOverview';
 import CandidateApproval from './CandidateApproval';
@@ -35,7 +37,7 @@ import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyS
 
 type Files = { candidateId: string; files: ResumeFile[]; referralName?: string | null; error: string };
 type Membership = { member: Omit<PositionMember, 'record'>; position: Pick<Position, 'id' | 'title' | 'location' | 'status'> };
-type Tab = 'overview' | 'resume' | 'activity' | 'positions' | 'interviews' | 'approval' | 'calls' | 'work';
+type Tab = 'overview' | 'resume' | 'activity' | 'interviews' | 'approval' | 'calls' | 'work';
 export type CandidateTab = Tab;
 /** The inline form open under the header, if any. */
 type Panel = null | 'status' | 'positions' | 'blacklist' | 'assessment';
@@ -63,7 +65,7 @@ const CONTACT_PILL = 'inline-flex max-w-full items-center rounded-full bg-primar
 
 /**
  * One candidate's panel (owner 2026-11-15, to the mockup): the person at the top with the actions that matter
- * (status, add to position, add remark, attach a resume, blacklist), then Overview · Resume · Activity · Positions.
+ * (status, add to position, add remark, attach a resume, blacklist), then the profile tabs.
  * A status change opens "Change status" inline: "Others" needs a remark. Nothing here changes by accident: every
  * action is a click on a named button, and every one of them is in the history.
  */
@@ -111,6 +113,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     const replace = (saved: CandidateRecord) => { setFull({ id: record.id, record: saved }); onChanged?.(); };
 
     const [tab, setTab] = useState<Tab>('overview');
+    const [callsRequest, setCallsRequest] = useState<string | null>(null);
     const [historyNonce, setHistoryNonce] = useState(0);
     const [focusRemark, setFocusRemark] = useState(0);
     // Owner 2026-11-16: the Calls tab (a recorded screening call, transcribed and read); the count beside the tab.
@@ -121,6 +124,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     // Opening one closes the others, and moving to another tab, closing the panel or opening another candidate closes
     // it: a form never stays open behind the user's back, and the next one opens with its defaults.
     const [panel, setPanel] = useState<Panel>(null);
+    const [stageMessage, setStageMessage] = useState<string | null>(null);
     const [sendApplication, setSendApplication] = useState<{ positionId?: string } | null>(null);
     // Owner 2026-12-17: "Update resume" from the "…" menu asks the Resume tab to open the file picker (a new number each time).
     const [uploadAsk, setUploadAsk] = useState(0);
@@ -132,9 +136,13 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     const [seenProfile, setSeenProfile] = useState(profileKey);
     if (profileKey !== seenProfile || (open && showTab && tabRequest !== seenTabRequest)) {
         setSeenProfile(profileKey);
+        const request = open && showTab && tabRequest !== seenTabRequest ? showTab.tab : 'overview';
+        const prompt = request === 'calls' && boardPipeline?.member.stage === 'sourced';
+        setCallsRequest(prompt ? boardPipeline.member.id : null);
         closeForms();
         setSendApplication(null);
-        setTab(open && showTab && tabRequest !== seenTabRequest ? showTab.tab : 'overview');
+        setStageMessage(null);
+        setTab(prompt ? 'overview' : request);
         setSeenTabRequest(tabRequest);
     }
 
@@ -210,12 +218,16 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     const rows = memberships?.key === membershipKey ? memberships.rows : null;
     const membershipError = memberships?.key === membershipKey ? memberships.error : '';
     const activeRoles = rows?.filter(row => row.position.status === 'open') ?? [];
-    const selectionKey = `${membershipKey}:${preferredPositionId ?? ''}`;
+    const positionTrigger = useRef<HTMLButtonElement>(null);
+    const selectionKey = [membershipKey, preferredPositionId, boardPipeline?.member.id].join(':');
     const selectedId = selection?.key === selectionKey ? selection.positionId : preferredPositionId;
-    const activeRole = boardPipeline === undefined
-        ? (selectedId ? activeRoles.find(row => row.position.id === selectedId) : activeRoles[0])
-        : undefined;
+    const alternate = selectedId && activeRoles.find(row => row.position.id === selectedId);
+    const pinned = alternate && alternate.position.id !== boardPipeline?.position.id ? undefined : boardPipeline;
+    const activeRole = !pinned ? alternate || (boardPipeline === undefined && !selectedId ? activeRoles[0] : undefined) : undefined;
     const activeRoleId = activeRole?.position.id;
+    const stages = useStages(orgId)?.stages ?? [];
+    const workflow = useWorkflowBoard(orgId, activeRoleId, membershipNonce, 0);
+    const applied = workflow?.data?.applied;
 
     useEffect(() => {
         if (!open) return;
@@ -249,7 +261,9 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
         setCallsNonce(n => n + 1);
         refreshMemberships();
     };
-    const pipeline: PipelineContext | null = boardPipeline ?? (activeRole && position ? {
+    const pipeline: PipelineContext | null = pinned ?? (activeRole && position ? {
+        stages: applied ? workflowStages(applied.steps, stages) : undefined,
+        workflowRounds: applied ? workflowInterviewRounds(applied.steps) : undefined,
         position, member: { ...activeRole.member, record: r }, index: 1, total: 1, scopeLabel: position.title,
         onPrev: null, onNext: null, onMoved: refreshMemberships,
         onRemoved: () => {
@@ -259,6 +273,23 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             refreshMemberships();
         },
     } : null);
+    const currentMember = pinned?.member ?? activeRole?.member;
+    const selectPosition = (positionId: string) => {
+        setSelection({ key: selectionKey, positionId });
+        setCallsRequest(null);
+        setStageMessage(null);
+        closeForms();
+        if (tab === 'calls' || tab === 'approval') setTab('overview');
+    };
+    const askForCalls = currentMember?.stage === 'sourced' && callsRequest === currentMember.id;
+    const selectSection = (next: Tab) => {
+        if (next === 'calls' && currentMember?.stage === 'sourced') {
+            if (!pipeline) { notify('Position details are still loading. Please try again.', 'info'); return; }
+            setCallsRequest(currentMember.id);
+            return;
+        }
+        goTo(next);
+    };
     const addTo = async (p: Position) => {
         setBusy(true);
         const res = await api<{ added: number; skipped: number }>(`/api/candidates/positions/${encodeURIComponent(p.id)}/members`, { json: { orgId, applicationIds: [r.id] } });
@@ -303,6 +334,8 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     if (mine?.referralName) facts.push(['Source', `Referral · Referred by ${mine.referralName}`]);
     const addRemark = () => { goTo('activity'); setFocusRemark(n => n + 1); };
     const canSendApplication = !r.blacklisted && r.fullName !== 'Removed on request';
+    const stageKey = pipeline && canSendApplication ? pipeline.member.id + ':' + pipeline.member.stage : null;
+    const stageMessageOpen = !!stageKey && stageMessage === stageKey;
     const openJobApplication = (positionId = pipeline?.position.id) => setSendApplication({ positionId });
     const MENU_ITEM = 'flex h-9 w-full items-center rounded-lg px-3 text-left text-[13px] font-semibold text-text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40';
 
@@ -315,7 +348,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     <button type="button" onClick={() => boardPipeline.onPrev?.()} disabled={!boardPipeline.onPrev} aria-label="Previous candidate" title="Previous candidate" className={NAV_BTN}><ChevronLeft className="h-4 w-4" /></button>
                     <button type="button" onClick={() => boardPipeline.onNext?.()} disabled={!boardPipeline.onNext} aria-label="Next candidate" title="Next candidate" className={NAV_BTN}><ChevronRight className="h-4 w-4" /></button>
                     <span className="ml-1.5 text-xs tabular-nums text-text-secondary" aria-live="polite">
-                        <span className="font-semibold text-text-primary">{boardPipeline.index}</span> out of {boardPipeline.total}<span className="text-text-tertiary"> · {boardPipeline.scopeLabel}</span>
+                        <span className="font-semibold text-text-primary">{boardPipeline.index}</span> out of {boardPipeline.total}<span className="text-text-tertiary"> · {pinned ? boardPipeline.scopeLabel : activeRole?.position.title}</span>
                     </span>
                 </div>
             )}
@@ -332,7 +365,8 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                         {r.hasResume === false && <Tag>No resume</Tag>}
                         {r.hasJobApplication && <JobApplicationTag />}
                         {files.some(applicationResumePending) && <Tag tone="info"><Spinner className="h-3 w-3" />Reading résumé</Tag>}
-                        {!!rows?.length && <Tag tone="info">In {rows.length} {rows.length === 1 ? 'position' : 'positions'}</Tag>}
+                        <PositionPicker key={membershipKey} trigger={positionTrigger} rows={rows} error={membershipError}
+                            activeId={currentMember?.positionId ?? pinned?.position.id ?? activeRoleId} stages={stages} onSelect={selectPosition} />
                         {r.blacklisted && <BlacklistedTag entry={r.blacklist} />}
             </>}
             meta={headline}
@@ -355,6 +389,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                                 <button type="button" onClick={() => { close(); setCalculator(true); }} className={MENU_ITEM}>CTC calculator</button>
                                 <button type="button" onClick={() => { close(); addRemark(); }} className={MENU_ITEM}>Add remark</button>
                                 <button type="button" onClick={() => { close(); goTo('resume'); setUploadAsk(n => n + 1); }} className={MENU_ITEM}>Update resume</button>
+                                {stageKey && <button type="button" onClick={() => { close(); setStageMessage(stageKey); }} className={MENU_ITEM}>Send stage message</button>}
                                 {canSendApplication && <button type="button" onClick={() => { close(); openJobApplication(); }} className={MENU_ITEM}>Send job application</button>}
                                 {!r.blacklisted && <button type="button" onClick={() => { close(); setPanel(panel === 'assessment' ? null : 'assessment'); }} aria-expanded={panel === 'assessment'} className={MENU_ITEM}>Send assessment</button>}
                                 {r.blacklist !== undefined && !r.blacklisted && (
@@ -381,19 +416,10 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     <button type="button" onClick={togglePositions} aria-expanded={positionsOpen} className={`${BTN_PRIMARY} ${BTN_SM} rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2`}>Add to position</button>
             </>}
         >
-            {boardPipeline === undefined && (activeRoles.length > 1 || (!activeRole && activeRoles.length > 0)) && (
-                <label className="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium text-text-secondary">
-                    Position in this profile
-                    <select className={`${INPUT} h-8 w-auto max-w-full`} value={activeRoleId ?? ''} onChange={e => setSelection({ key: selectionKey, positionId: e.target.value })}>
-                        {!activeRole && <option value="" disabled>Choose a position</option>}
-                        {activeRoles.map(({ position: role }) => <option key={role.id} value={role.id}>{role.title}{role.location ? ` · ${role.location}` : ''}</option>)}
-                    </select>
-                </label>
-            )}
             {/* Section tabs with an icon, an underline under the open one, a count pill where there is one to show. */}
             <div role="tablist" aria-label="Candidate sections" className="mt-4 flex gap-x-1 overflow-x-auto">
-                {([['overview', 'Overview', null, LayoutGrid], ['resume', 'Resume', files.length || null, FileText], ['activity', 'Activity', null, History], ['positions', 'Positions', null, Briefcase], ['calls', 'Calls', null, PhoneCall], ['interviews', 'Interviews', null, CalendarDays], ['work', 'Assignments', null, ClipboardList], ['approval', 'Approval & Offer', null, Handshake]] as const).map(([id, label, n, Icon]) => (
-                    <button key={id} type="button" role="tab" disabled={id === "calls" && (boardPipeline?.member.stage ?? activeRole?.member.stage) === "sourced"} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onKeyDown={event => { const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')); const index = tabs.indexOf(event.currentTarget); const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1; if (next >= 0) { event.preventDefault(); tabs[next].focus(); tabs[next].click(); } }} onClick={() => goTo(id)}
+                {([['overview', 'Overview', null, LayoutGrid], ['resume', 'Resume', files.length || null, FileText], ['calls', 'Calls', null, PhoneCall], ['interviews', 'Interviews', null, CalendarDays], ['work', 'Assignments', null, ClipboardList], ['approval', 'Approval & Offer', null, Handshake], ['activity', 'Activity', null, History]] as const).map(([id, label, n, Icon]) => (
+                    <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onKeyDown={event => { const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')); const index = tabs.indexOf(event.currentTarget); const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1; if (next >= 0) { event.preventDefault(); tabs[next].focus(); tabs[next].click(); } }} onClick={() => selectSection(id)}
                         className={`${TAB} ${tab === id ? TAB_ON : TAB_OFF}`}>
                         <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
                         {label}{n ? <span className={TAB_COUNT}>{n}</span> : null}
@@ -405,7 +431,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
         </DrawerHead>
     );
     return (
-        <Drawer open={open} onClose={onClose} closeOnEscape={!sendApplication && !calculator} labelId="candidate-details-title" title={r.fullName} header={header}
+        <Drawer open={open} onClose={onClose} closeOnEscape={!sendApplication && !calculator && !askForCalls && !stageMessageOpen} labelId="candidate-details-title" title={r.fullName} header={header}
             resize={{ storeKey: 'candidate-details-width', initial: 980, min: 520 }}
         >
             {/* Owner 2026-11-25 (reference layout): the section on the left, the person on the right; one column below ~770 px. */}
@@ -478,7 +504,6 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     <>
                         {open && <CandidateScorecards key={`scorecards:${r.candidateId}:${pipeline?.position.id ?? ''}`} orgId={orgId} candidateId={r.candidateId}
                             position={pipeline?.position} nonce={refreshNonce + historyNonce} />}
-                        {open && <ScreeningPanel readOnly orgId={orgId} record={r} currentPositionId={pipeline?.position.id} />}
                         {pipeline && <PositionFitCard record={r} position={pipeline.position} />}
                         {(hits.length > 0 || r.resumeSnippet) && (
                             <section className={`${CARD} px-4 py-3`} aria-label="Match">
@@ -489,7 +514,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                                 </ul>
                             </section>
                         )}
-                        <CandidateOverviewDetails key={`overview:${r.id}`} record={r} onViewPositions={() => goTo('positions')} />
+                        <CandidateOverviewDetails key={`overview:${r.id}`} record={r} onViewPositions={() => { positionTrigger.current?.focus(); positionTrigger.current?.click(); }} />
                         {open && <SourceProfile key={r.id} orgId={orgId} id={r.id} section="profile" />}
                         {open && <CandidateApplications key={`applications:${r.candidateId}`} orgId={orgId} candidateId={r.candidateId} nonce={refreshNonce} />}
                     </>
@@ -510,9 +535,8 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
 
                 {tab === 'activity' && open && <ActivityTimeline orgId={orgId} record={r} nonce={historyNonce} focusNonce={focusRemark} position={pipeline ? { id: pipeline.position.id, title: pipeline.position.title, stage: pipeline.stages?.find(s => s.key === pipeline.member.stage)?.name } : null} onAdded={() => setHistoryNonce(n => n + 1)} />}
                 {/* Owner 2026-11-24: the one message log */}
-                {tab === 'activity' && open && <MessageLog key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r} />}
+                {tab === 'activity' && open && <MessageLog key={`${r.id}:${refreshNonce}:${historyNonce}`} orgId={orgId} record={r} />}
 
-                {tab === 'positions' && open && <MembershipsList orgId={orgId} rows={rows} error={membershipError} />}
                 {/* Owner 2026-11-19: the interviews scheduled, their links and, after the call, the notes */}
                 {tab === 'interviews' && open && <InterviewsList orgId={orgId} record={r} nonce={historyNonce} onRecord={saved => { replace(saved); setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); }} />}
                 {tab === 'approval' && open && <CandidateApproval key={r.candidateId} orgId={orgId} record={r} nonce={refreshNonce + membershipNonce}
@@ -521,10 +545,11 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 {/* Owner 2026-11-24: the assignment (with the AI score, HR only) and the documents after selection */}
                 {tab === 'work' && open && <AssignmentsTab key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r} onChanged={() => setHistoryNonce(n => n + 1)} />}
 
-                {tab === 'calls' && open && (boardPipeline?.member.stage ?? activeRole?.member.stage) !== 'sourced' && (
+                {tab === 'calls' && open && currentMember?.stage === 'sourced' && <p role="status" className="text-sm text-text-secondary">Waiting for the updated stage. If the candidate is still in Sourced, select Calls again.</p>}
+                {tab === 'calls' && open && currentMember?.stage !== 'sourced' && (
                     <CallsTab key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r}
                         currentPositionId={pipeline?.position.id} onSendApplication={canSendApplication ? openJobApplication : undefined}
-                        onMoved={() => { setMembershipNonce(n => n + 1); if (boardPipeline) boardPipeline.onMoved(); else onChanged?.(); }}
+                        onMoved={() => { setMembershipNonce(n => n + 1); if (pinned) pinned.onMoved(); else onChanged?.(); }}
                         onLogged={() => { setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); }}
                         onRecord={saved => replace(saved)} />
                 )}
@@ -554,6 +579,17 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             </aside>
             </div>
             </div>
+            {open && stageMessageOpen && pipeline && <OutreachDialog orgId={orgId} record={r} positionId={pipeline.position.id}
+                positionTitle={pipeline.position.title} stage={findStage(pipeline.stages ?? [], pipeline.member.stage) ?? pipeline.member.stage}
+                remark={null} onClose={() => setStageMessage(null)} onSent={() => { setStageMessage(null); setHistoryNonce(n => n + 1); }} />}
+            {open && askForCalls && pipeline && <MoveToCallsDialog orgId={orgId} ctx={pipeline} name={r.fullName}
+                onCancel={() => setCallsRequest(null)} onMoved={() => {
+                    setCallsRequest(null);
+                    setHistoryNonce(n => n + 1);
+                    if (pinned) setMembershipNonce(n => n + 1);
+                    pipeline.onMoved();
+                    goTo('calls');
+                }} />}
             {open && sendApplication && <BulkOutreachDialog orgId={orgId} applicationIds={[r.id]} open
                 candidate={{ name: r.fullName, positionId: sendApplication.positionId }} onClose={() => { setSendApplication(null); setHistoryNonce(n => n + 1); }} />}
         </Drawer>
@@ -625,30 +661,57 @@ function ActivityCount({ orgId, record, nonce }: { orgId: string; record: Candid
 }
 
 /** The positions this person is in, with the stage in each. */
-function MembershipsList({ orgId, rows, error }: { orgId: string; rows: Membership[] | null; error: string }) {
-    const stages = useStages(orgId)?.stages ?? [];
-    return (
-        <section aria-label="Positions">
-            {error ? <p role="alert" className="text-sm text-error">{error}</p> : rows === null ? (
-                <p className="flex items-center gap-x-2 text-sm text-text-tertiary"><Spinner className="h-3.5 w-3.5" />Loading</p>
-            ) : rows.length === 0 ? (
-                <p className="text-sm text-text-tertiary">Not in any position yet. Use Add to position above.</p>
-            ) : (
-                <ul className="space-y-2">
-                    {rows.map(({ member, position }) => (
-                        <li key={member.id} className={`${WELL} px-3 py-2.5`}>
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-text-primary">{positionDesignation(position)}{position.location ? <span className="font-normal text-text-secondary"> · {position.location}</span> : null}</span>
-                                <Tag tone={position.status === 'open' ? 'success' : 'neutral'}>{position.status === 'open' ? 'Open' : 'Closed'}</Tag>
-                            </div>
-                            <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-text-secondary"><StageChip stage={findStage(stages, member.stage) ?? unlistedStage(member.stage)} /> since {formatDate(member.stageChangedAt)}</p>
-                            {member.remark && <p className="mt-0.5 text-xs italic text-text-secondary">“{member.remark}”</p>}
-                        </li>
-                    ))}
-                </ul>
-            )}
-        </section>
-    );
+function PositionPicker({ rows, error, activeId, stages, trigger, onSelect }: {
+    rows: Membership[] | null; error: string; activeId?: string; stages: StageDef[];
+    trigger: React.RefObject<HTMLButtonElement | null>; onSelect: (id: string) => void;
+}) {
+    const menu = useRef<HTMLDivElement>(null);
+    const id = useId();
+    const count = rows?.length ?? 0;
+    const align = () => {
+        const box = trigger.current?.getBoundingClientRect();
+        if (!box || !menu.current) return;
+        const width = Math.min(360, window.innerWidth - 24);
+        Object.assign(menu.current.style, {
+            width: width + 'px', top: box.bottom + 8 + 'px', maxHeight: Math.min(420, window.innerHeight - box.bottom - 20) + 'px',
+            left: Math.max(12, Math.min(box.left, window.innerWidth - width - 12)) + 'px',
+        });
+    };
+    useEffect(() => {
+        window.addEventListener('resize', align);
+        return () => window.removeEventListener('resize', align);
+    }, []);
+    return <div onKeyDown={event => {
+        if (event.key === 'Escape' && menu.current?.matches(':popover-open')) event.stopPropagation();
+    }}>
+        <button ref={trigger} type="button" popoverTarget={id} onClick={align}
+            className="inline-flex min-h-7 items-center gap-1 rounded-full bg-primary/10 px-2.5 text-xs font-semibold text-primary-dark hover:bg-primary/20 dark:text-primary">
+            {count ? 'In '+count+(count===1?' position':' positions') : 'Positions'}<ChevronDown size={14} aria-hidden />
+        </button>
+        <div ref={menu} id={id} popover="auto" role="region" aria-label="Assigned positions"
+            className={`${OVERLAY} fixed inset-auto m-0 overflow-y-auto overscroll-contain rounded-2xl border border-border p-1.5 text-left text-text-primary`}>
+            <p className="px-3 py-2 text-sm font-semibold">Assigned positions</p>
+            {error ? <p className="p-3 text-sm text-error" role="alert">{error}</p>
+                : !rows ? <p className="p-3 text-sm">Loading positions…</p>
+                : !count ? <p className="p-3 text-sm text-text-secondary">No positions yet. Use Add to position to assign one.</p>
+                : rows.map(({ member, position }) => {
+                    const active = activeId === position.id;
+                    const closed = position.status !== 'open';
+                    return <button type="button" key={member.id} disabled={closed} aria-pressed={active}
+                        onClick={() => { menu.current?.hidePopover(); trigger.current?.focus(); if (!active) onSelect(position.id); }}
+                        className={`block w-full rounded-xl px-3 py-3 text-left ${active ? 'bg-primary/10' : 'enabled:hover:bg-muted'}`}>
+                        <span className="flex items-center gap-2">
+                            {active && <Check className="size-4 shrink-0 text-primary" aria-hidden />}
+                            <span className="min-w-0 flex-1 break-words text-sm font-semibold">{positionDesignation(position)}</span>
+                            <Tag tone={closed ? 'neutral' : 'success'}>{closed ? 'Closed' : 'Open'}</Tag>
+                        </span>
+                        <span className="mt-1 block text-xs text-text-secondary">{[position.location, member.addedAt && 'Added '+formatDate(member.addedAt)].filter(Boolean).join(' · ')}</span>
+                        <span className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-text-secondary"><StageChip stage={findStage(stages, member.stage) ?? unlistedStage(member.stage)} />since {formatDate(member.stageChangedAt)}</span>
+                        {member.remark && <span className="mt-1 block break-words text-xs italic text-text-secondary">{member.remark}</span>}
+                    </button>;
+                })}
+        </div>
+    </div>;
 }
 
 const openUrl = (orgId: string, file: ResumeFile, inline: boolean) => {

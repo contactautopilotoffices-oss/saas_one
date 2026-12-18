@@ -68,6 +68,13 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await page.getByRole('button', {name: 'Add question'}).click();
             await page.getByLabel('New question').fill('Availability');
             await page.getByLabel('New question').press('Enter');
+            await page.getByRole('button', {name: 'Asked: City'}).click();
+            const tickAll = page.getByRole('button', {name: 'Tick all'});
+            await tickAll.click();
+            assert.equal(await page.getByText('2 of 2 asked').count(), 1);
+            assert.equal(await tickAll.isDisabled(), true);
+            assert.equal(await page.getByLabel('Answer to City').inputValue(), 'Mumbai');
+            assert.equal(await page.getByRole('button', {name: 'Asked: Availability'}).getAttribute('aria-pressed'), 'true');
             await page.getByRole('button', {name: 'More for Availability'}).click();
             await page.getByRole('menuitem', {name: 'Rename question'}).click();
             await page.getByLabel('Question text').fill('Notice period');

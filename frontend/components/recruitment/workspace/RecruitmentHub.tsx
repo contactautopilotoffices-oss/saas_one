@@ -109,7 +109,7 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
     const [people, setPeople] = useState<CandidateRecord[]>([]);
     const [picked, setPicked] = useState<CandidateRecord | null>(null);
     const [activeMember, setActiveMember] = useState<string | null>(null);
-    const [profileTab, setProfileTab] = useState<{ tab: 'positions' | 'interviews'; nonce: number } | null>(null);
+    const [profileTab, setProfileTab] = useState<{ tab: 'interviews'; nonce: number } | null>(null);
     const [profileOpen, setProfileOpen] = useState(false);
     const [editing, setEditing] = useState(false);
     const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
@@ -118,7 +118,7 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
         reportError: (failure: { error: string }) => setNotice({ text: failure.error, error: true }),
     }), []);
     const person = picked;
-    const openProfile = (record: CandidateRecord, tab?: 'positions' | 'interviews') => {
+    const openProfile = (record: CandidateRecord, tab?: 'interviews') => {
         setPicked(record);
         setActiveMember(null);
         setProfileTab(previous => tab ? { tab, nonce: (previous?.nonce ?? 0) + 1 } : null);
@@ -162,6 +162,7 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
             if(!current)return current;
             const apply=(work:RecruitmentDashboard['today'])=>({...work,
                 interviews:status==='cancelled'?work.interviews.filter(iv=>iv.id!==id):work.interviews.map(iv=>iv.id===id?{...iv,status}:iv),
+                scorecardsDismissed:status==='cancelled'||status==='no_show'?work.scorecardsDismissed?.filter(card=>card.interviewId!==id):work.scorecardsDismissed,
                 scorecardsPending:status==='cancelled'||status==='no_show'?work.scorecardsPending.filter(card=>card.interviewId!==id):work.scorecardsPending});
             return {...current,today:apply(current.today),...(current.myWork?{myWork:apply(current.myWork)}:{})};
         });
@@ -174,6 +175,16 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
         window.addEventListener('focus',refresh);window.addEventListener('pageshow',refresh);document.addEventListener('visibilitychange',refresh);
         return()=>{clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('pageshow',refresh);document.removeEventListener('visibilitychange',refresh);};
     },[]);
+    const onDismiss = (id: string, dismissed: boolean) => setData(current => {
+        if (!current) return current;
+        const apply = (work: RecruitmentDashboard['today']) => {
+            const cards = [...work.scorecardsPending, ...(work.scorecardsDismissed ?? [])];
+            const hidden = new Set(work.scorecardsDismissed?.map(card => card.id));
+            if (dismissed) hidden.add(id); else hidden.delete(id);
+            return { ...work, scorecardsPending: cards.filter(card => !hidden.has(card.id)), scorecardsDismissed: cards.filter(card => hidden.has(card.id)) };
+        };
+        return { ...current, today: apply(current.today), myWork: current.myWork && apply(current.myWork) };
+    });
     const work=data?(scope==='mine'?data.myWork??EMPTY_WORK:data.today):EMPTY_WORK;
 
     const waitingOnMe = useMemo(
@@ -291,7 +302,7 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
 
             {tab === 'pipeline' && <div role="tabpanel" id="hub-panel-pipeline" aria-labelledby="hub-tab-pipeline"><HubPipeline data={data} onOpen={onOpen} /></div>}
             {tab === 'candidates' && <div role="tabpanel" id="hub-panel-candidates" aria-labelledby="hub-tab-candidates"><HubCandidates data={data} onOpen={onOpen} onProfile={openProfile} onMove={p => { openProfile(p.record); setActiveMember(p.member.id); }} /></div>}
-            {tab === 'interviews' && <div role="tabpanel" id="hub-panel-interviews" aria-labelledby="hub-tab-interviews"><HubInterviews key={scope} orgId={orgId} data={{...data,today:t,interviewWeek:scope==='mine'?data.myInterviewWeek??[]:data.interviewWeek}} scope={scope} onOpen={onOpen} onInterview={openInterview} /></div>}
+            {tab === 'interviews' && <div role="tabpanel" id="hub-panel-interviews" aria-labelledby="hub-tab-interviews"><HubInterviews onDismiss={onDismiss} key={scope} orgId={orgId} data={{...data,today:t,interviewWeek:scope==='mine'?data.myInterviewWeek??[]:data.interviewWeek}} scope={scope} onOpen={onOpen} onInterview={openInterview} /></div>}
             {tab === 'insights' && <div role="tabpanel" id="hub-panel-insights" aria-labelledby="hub-tab-insights"><HubInsights data={data} /></div>}
 
             {tab === 'overview' && <div role="tabpanel" id="hub-panel-overview" aria-labelledby="hub-tab-overview" className="flex flex-col gap-4">
@@ -383,12 +394,12 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
 
                 <section id="dashboard-scorecards" tabIndex={-1} aria-label="Just in" className={`${GLASS} flex min-w-0 flex-[1_1_300px] flex-col gap-1 p-4`}>
                     <div className="mx-1.5 mb-1.5 flex items-baseline gap-2"><h2 className={`${H2} grow`}>Just in</h2><span className={`text-[13px] ${INK3}`}>{plural(t.offersAwaiting.length, 'offer', 'offers')}</span></div>
-                    {!t.offersAwaiting.length && !t.scorecardsPending.length && <p className={`mx-1.5 text-sm ${INK3}`}>No offers or scorecards to follow up.</p>}
+                    {!t.offersAwaiting.length && !t.scorecardsPending.length && !t.scorecardsDismissed?.length && <p className={`mx-1.5 text-sm ${INK3}`}>No offers or scorecards to follow up.</p>}
                     {t.scorecardsPending.length > 0 && <h3 className={`mx-1.5 my-2 ${EYEBROW}`}>{plural(t.scorecardsPending.length, 'scorecard pending', 'scorecards pending')}</h3>}
-                    {(t.scorecardsPending.length > 0 || t.offersAwaiting.length > 0) && (
+                    {(t.scorecardsPending.length > 0 || !!t.scorecardsDismissed?.length || t.offersAwaiting.length > 0) && (
                         <div role="region" aria-label="Pending scorecards and offers" tabIndex={0}
                             className="grid max-h-[min(22rem,55dvh)] content-start gap-1 overflow-y-auto rounded-xl focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
-                            {t.scorecardsPending.length > 0 && <DashboardScorecards orgId={orgId} cards={t.scorecardsPending} />}
+                            {(t.scorecardsPending.length > 0 || !!t.scorecardsDismissed?.length) && <DashboardScorecards orgId={orgId} work={t} onDismiss={onDismiss} />}
                             {t.offersAwaiting.slice(0, 6).map(o => (
                                 <button key={o.id} type="button" onClick={() => onOpen('offers')} className="flex items-start gap-3 rounded-xl p-2 text-left transition-colors hover:bg-surface-elevated">
                                     <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${o.status === 'pending' ? TONE.a : TONE.p}`}>{initials(o.candidateName)}</span>

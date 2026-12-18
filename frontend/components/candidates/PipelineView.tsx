@@ -6,7 +6,7 @@ import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { useReducedMotion } from 'framer-motion';
 import { ChevronDown, ChevronRight, ClipboardCheck, Download, FileText, ListChecks, MoreHorizontal, PanelRightOpen, Calculator, Search, Send, UserPlus, X } from 'lucide-react';
 import { boardColumns, CANDIDATE_APPROVAL_STAGES, canManuallyMoveStage, connectedMove, findStage, reasonNeeded, sideStages, stageGroups, unlistedStage, type StageDef } from '@/backend/lib/candidates/stage-list';
-import { DEFAULT_OUTREACH, stageNotification, type OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
+import { DEFAULT_OUTREACH, stageNotification } from '@/backend/lib/candidates/outreach-settings';
 import { recordOrigin, type CandidateRecord, type Position, type PositionMember, type Stage, type StageNotification } from '@/backend/lib/candidates/types';
 import ModalPortal from '@/frontend/components/ui/ModalPortal';
 import ZoomSafeDragOverlay from '@/frontend/components/ui/ZoomSafeDragOverlay';
@@ -260,7 +260,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     const [pendingMove, setPendingMove] = useState<{ member: PositionMember; stage: StageDef } | null>(null);
     const [blocked, setBlocked] = useState<{ member: PositionMember; stageName: string; detail: string; step: PendingStep } | null>(null);
     const [moving, setMoving] = useState<PositionMember | null>(null);
-    const [outreach, setOutreach] = useState<{ record: CandidateRecord; positionId: string; positionTitle: string; stage: StageDef; remark: string | null; notification: StageNotification } | null>(null);
+    const [outreach, setOutreach] = useState<{ record: CandidateRecord; positionId: string; positionTitle: string; stage: StageDef; remark: string | null; notification?: StageNotification } | null>(null);
     // Owner 2026-11-25: the position's own screening questions, drafted by the AI from its JD.
     const [calculator, setCalculator] = useState(false);
     const [questionsOpen, setQuestionsOpen] = useState(false);
@@ -272,7 +272,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     // Owner 2026-11-17: the panel knows which person of the pipeline it shows and the people it walks through (the
     // stage the card was opened in, or the whole table), so the arrows step through them; `record` is kept for when
     // the person leaves the position while the panel is open.
-    const [details, setDetails] = useState<{ memberId: string; record: CandidateRecord; ids: string[]; scopeLabel: string; open: boolean } | null>(null);
+    const [details, setDetails] = useState<{ memberId: string; record: CandidateRecord; ids: string[]; scopeLabel?: string; open: boolean } | null>(null);
     // Edit from the panel opens the record's form here; saving or closing it returns to the panel.
     const [editor, setEditor] = useState<{ record: CandidateRecord; key: number; open: boolean } | null>(null);
     const [panelKey, setPanelKey] = useState(0);
@@ -350,19 +350,9 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     const canNotify = (member: PositionMember, stage: StageDef) =>
         !!member.record && !member.record.blacklisted && !!stageNotification(stage, stageList?.source !== 'legacy', DEFAULT_OUTREACH.rejectionEmailTemplateId);
 
-    const notifyCandidate = async (member: PositionMember, stage: StageDef) => {
-        const record = member.record;
-        if (!position || !record || record.blacklisted) return;
-        if (stage.kind !== 'rejected') {
-            const notification = stageNotification(stage, stageList?.source !== 'legacy', null);
-            if (notification) setOutreach({ record, stage, notification, positionId: position.id, positionTitle: position.title, remark: null });
-            return;
-        }
-        const res = await api<{ settings: OutreachSettings }>(`/api/candidates/outreach/settings${qs({ orgId })}`);
-        if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
-        const notification = stageNotification(stage, stageList?.source !== 'legacy', res.data.settings.rejectionEmailTemplateId);
-        if (!notification) { notify('No notification channel is configured for this stage.', 'info'); return; }
-        setOutreach({ record, stage, notification, positionId: position.id, positionTitle: position.title, remark: null });
+    const notifyCandidate = (member: PositionMember, stage: StageDef) => {
+        if (position && member.record && canNotify(member, stage))
+            setOutreach({ record: member.record, stage, positionId: position.id, positionTitle: position.title, remark: null });
     };
 
     const move = async (member: PositionMember, stageKey: Stage, remark: string | null = null) => {
@@ -458,11 +448,11 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     const addedThisWeek = (list ?? []).filter(m => daysSince(m.addedAt) <= 7).length;
 
     const dragging = dragId ? list?.find(m => m.id === dragId) : null;
-    const openMember = (m: PositionMember, ids: string[], scopeLabel: string) => { if (m.record) setDetails({ memberId: m.id, record: m.record, ids, scopeLabel, open: true }); };
+    const openMember = (m: PositionMember, ids: string[], scopeLabel?: string) => { if (m.record) setDetails({ memberId: m.id, record: m.record, ids, scopeLabel, open: true }); };
     const cardProps = {
-        busy, onRemove: (m: PositionMember) => void remove(m), onOpen: (m: PositionMember) => openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name),
+        busy, onRemove: (m: PositionMember) => void remove(m), onOpen: (m: PositionMember) => openMember(m, inStage(m.stage).map(x => x.id)),
         // Opens the candidate's Assignments tab to send an assessment.
-        onAssess: (m: PositionMember) => { openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name); setShowTab(t => ({ tab: 'work', nonce: (t?.nonce ?? 0) + 1 })); },
+        onAssess: (m: PositionMember) => { openMember(m, inStage(m.stage).map(x => x.id)); setShowTab(t => ({ tab: 'work', nonce: (t?.nonce ?? 0) + 1 })); },
     };
     const card = (m: PositionMember) => {
         const stage = stageOf(m);
@@ -481,7 +471,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
         if (m?.record) setDetails(d => (d ? { ...d, memberId: m.id, record: m.record as CandidateRecord } : d));
     };
     const pipelineCtx: PipelineContext | null = details && position && shownMember ? {
-        stages: listed, workflowRounds: applied ? workflowInterviewRounds(applied.steps) : undefined, position, member: shownMember, index: at + 1, total: walk.length, scopeLabel: details.scopeLabel,
+        stages: listed, workflowRounds: applied ? workflowInterviewRounds(applied.steps) : undefined, position, member: shownMember, index: at + 1, total: walk.length, scopeLabel: details.scopeLabel ?? stageOf(shownMember).name,
         onPrev: at > 0 ? () => step(at - 1) : null,
         onNext: at >= 0 && at < walk.length - 1 ? () => step(at + 1) : null,
         onMoved: refresh,
@@ -515,7 +505,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                             const { member: m, step } = blocked;
                             setBlocked(null);
                             if (step.go.kind === 'activities' && applied && positionId) { setReview({ id: m.id, position: positionId, stage: m.stage, workflow: applied.id }); return; }
-                            openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name);
+                            openMember(m, inStage(m.stage).map(x => x.id));
                             if (step.go.kind === 'tab') { const tab = step.go.tab; setShowTab(t => ({ tab, nonce: (t?.nonce ?? 0) + 1 })); }
                         }}>{blocked.step.go.label}</button>
                     </>

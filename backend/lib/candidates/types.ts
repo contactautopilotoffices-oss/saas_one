@@ -1668,6 +1668,7 @@ export interface RecruitmentDashboard {
   today: {
     emails?: import("./email-alerts").MailAlert[];
     interviews: { panel?: string[]; id: string; candidateName: string; round: string | null; positionTitle: string | null; at: string; mode: string | null; status: InterviewStatus }[];
+    scorecardsDismissed?: RecruitmentDashboard["today"]["scorecardsPending"];
     scorecardsPending: { id?: string; canOpen?: boolean; interviewId: string; candidateName: string; panelName: string | null; round: string | null; at: string }[];
     waiting: { candidateName: string; positionTitle: string; stageName: string; days: number }[];
     offersAwaiting: { id: string; candidateName: string; positionTitle: string | null; status: OfferStatus; days: number }[];

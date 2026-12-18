@@ -1,3 +1,4 @@
+import { reportWhatsAppParams, defaultWhatsApp, defaultEmail, emailSchema, renderEmail, updateTemplate, whatsappPreview, whatsappParams, whatsappSchema } from '../../backend/lib/candidates/leadership-template';
 import { leadershipEmail, reportCopy } from '../../backend/lib/candidates/leadership-email';
 import { reviewReturnPath } from '../../frontend/lib/auth/review-redirect';
 import { test } from 'node:test';
@@ -43,6 +44,19 @@ test('leadership report requires AI and the panel scorecards', () => {
     'online',
   );
   const url = 'https://example.org/interview-brief/1';
+  const preview = whatsappPreview(whatsappParams(copy, 'Asha', defaultWhatsApp));
+  assert.ok(preview.endsWith('*Interviewer:* Neha\n\nSign in below to view the interview details, candidate CV and job description.\n\nAutopilot Offices Recruitment Team'));
+  const params = whatsappParams(copy, ' Asha ', 'Review {{candidate}}.\n{{interviewer}}', 'Rescheduled');
+  assert.deepEqual(params, ['Asha','rescheduled','Riya','Manager (Operations)','L2 - Video interview','Sun, 20 Dec 2026 at 11:30 am (IST)','Neha','Review Riya. Neha']);
+  assert.ok(whatsappPreview(params).startsWith('Hello Asha,\n\nA candidate interview has been rescheduled'));
+  assert.ok(whatsappPreview(params).includes('*Candidate name:* Riya\n*Position and department:* Manager (Operations)'));
+  assert.equal(whatsappParams(copy,'Asha','Use {{interview_link}}').at(-1),'Use the View Interview Details button');
+  assert.equal(whatsappSchema.safeParse('{{interview_link}} {{interview_link}}').success,false);
+  assert.equal(renderEmail(copy,{...defaultEmail,body:'{{date}} {{time}} {{interview_link}}'},url).body,'Sun, 20 Dec 2026 11:30 am (IST) '+url);
+  assert.equal(updateTemplate.match(/{{\d+}}/g)?.length, params.length);
+  assert.equal(emailSchema.safeParse({...defaultEmail, subject:'Invalid\nSubject'}).success,false);
+  assert.equal(emailSchema.safeParse({...defaultEmail, body:'{{unknown}}'}).success,false);
+  assert.equal(renderEmail(copy,{...defaultEmail,body:'{{candidate}} {{round}} {{department}} {{interviewer}}'}).body,'Riya L2 Operations Neha');
   const scheduled = leadershipEmail('Company', copy, url);
   assert.match(scheduled, /11:30.*Neha/);
   assert.match(scheduled, /View Interview Details/);
@@ -74,4 +88,13 @@ test('signed-out interview recipients return only to an internal brief', () => {
   assert.equal(reviewReturnPath(path), path);
   assert.equal(reviewReturnPath('//example.com' + path), null);
   assert.equal(reviewReturnPath(path + '/../admin'), null);
+});
+
+test('report WhatsApp keeps the button ID and handles missing or long remarks', () => {
+  const params = (comments: string | null) => reportWhatsAppParams('Asha', 'Riya', 'Manager', 'Operations', 'L1',
+    [{panel_name: 'Neha', overall: 4, recommendation: 'proceed', comments}], 'interview-id');
+  assert.deepEqual(params(null), ['Asha','Riya','Manager (Operations)','L1','Neha - 4/5 - Proceed',
+    'No additional remarks provided.', 'interview-id']);
+  assert.equal(params('Clear\ncommunication')[5], 'Clear communication');
+  assert.ok(params('x'.repeat(1500)).slice(0,6).join('').length <= 720);
 });

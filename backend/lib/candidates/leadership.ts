@@ -1,3 +1,4 @@
+import { defaultWhatsApp, renderEmail, whatsappParams } from './leadership-template';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadHrRules, permits, departmentKey, leaders, logDelivery } from './hr-routing';
 import { leadershipCopy } from './leadership-copy';
@@ -8,33 +9,56 @@ import type { FlowDeps } from './hiring';
 import { deliveryChannels } from './hrms-notifications';
 import type { OrgPerson } from './org-workflow';
 
-export async function leadership(db: SupabaseClient, org: string, department: string | null) {
-  if (!department) return [];
+export async function leadership(
+  db: SupabaseClient,
+  org: string,
+  department: string | null,
+  extras: string[] | 'directory' = [],
+) {
   const [rules, config, people] = await Promise.all([
     loadHrRules(db, org),
     loadRecruitmentConfig(db, org),
     db.rpc('recruitment_org_people', { p_org: org }),
   ]);
   if (people.error) throw people.error;
-  const ids = leaders(
-    people.data as OrgPerson[],
-    headOfDepartment(config, department),
-    rules.routes[departmentKey(department)]?.overrides ?? [],
-  ).filter((p) => permits(rules, p.id, 'leadership'));
-  if (!ids.length) return [];
-  const { data, error } = await db
-    .from('users')
-    .select('id,email,phone')
-    .in(
-      'id',
-      ids.map((p) => p.id),
-    )
-    .is('deleted_at', null);
-  if (error) throw error;
-  return ids.flatMap((p) => {
-    const u = data.find((row) => row.id === p.id);
-    return u ? [{ ...p, email: !!u.email, whatsapp: !!parsePhone(u.phone ?? '').key }] : [];
-  });
+  const defaults = department
+    ? leaders(
+        people.data as OrgPerson[],
+        headOfDepartment(config, department),
+        rules.routes[departmentKey(department)]?.overrides ?? [],
+      )
+    : [];
+  const automatic = new Set(defaults.map((p) => p.id));
+  const selected = extras === 'directory' ? null : new Set([...automatic, ...extras]);
+  const directory = new Map<string, OrgPerson>();
+  for (const person of people.data as OrgPerson[]) {
+    const id = person.user_id;
+    if (id && person.login_active && (!selected || selected.has(id)) && permits(rules, id, 'leadership'))
+      directory.set(id, person);
+  }
+  const ids = [...directory.keys()];
+  const audience = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await db
+      .from('users')
+      .select('id,email,phone')
+      .in('id', ids.slice(i, i + 100))
+      .is('deleted_at', null);
+    if (error) throw error;
+    for (const u of data) {
+      const { name, department, designation } = directory.get(u.id)!;
+      audience.push({
+        id: u.id,
+        name,
+        department,
+        designation,
+        automatic: automatic.has(u.id),
+        email: !!u.email,
+        whatsapp: !!parsePhone(u.phone ?? '').key,
+      });
+    }
+  }
+  return audience.sort((a, b) => a.name.localeCompare(b.name));
 }
 export const leadershipPath = (id: string) => '/interview-brief/' + id;
 
@@ -87,7 +111,9 @@ export async function dispatchAlerts(
     try {
       const { data: row, error } = await db
         .from('recruitment_interviews')
-        .select('id,organization_id,position_id,candidate_id,at_local,round,mode,venue,leadership_ids,status')
+        .select(
+          'id,organization_id,position_id,candidate_id,at_local,round,mode,venue,leadership_ids,leadership_options,status',
+        )
         .eq('id', alert.entity_id)
         .single();
       if (error) throw error;
@@ -114,7 +140,9 @@ export async function dispatchAlerts(
         await save('completed');
         continue;
       }
-      const ids = (await leadership(db, org, pos.data.department)).filter((p) => row.leadership_ids.includes(p.id));
+      const ids = (await leadership(db, org, pos.data.department, row.leadership_options?.extraIds)).filter((p) =>
+        row.leadership_ids.includes(p.id),
+      );
       if (!ids.length) {
         await save('completed');
         continue;
@@ -143,6 +171,9 @@ export async function dispatchAlerts(
         row.mode,
         row.venue,
       );
+      const template = row.leadership_options?.email;
+      const email = payload.event === 'Scheduled' && template ? renderEmail(copy, template, url) : copy;
+      const whatsapp = payload.event === 'Scheduled' ? row.leadership_options?.whatsapp ?? defaultWhatsApp : defaultWhatsApp;
       const done = new Set<string>(payload.delivered);
       if (Date.now() > deadline) {
         payload.due_at = '';
@@ -158,7 +189,8 @@ export async function dispatchAlerts(
           if (!(await save())) break;
           let ok = false;
           try {
-            if (channel === 'email') await deps.sendEmail(u.email, copy.title, leadershipEmail('Autopilot', copy, url));
+            if (channel === 'email')
+              await deps.sendEmail(u.email, email.title, leadershipEmail('Autopilot', email, url));
             if (channel === 'app') {
               if (!deps.notifyInApp) throw Error('Inbox unavailable');
               await deps.notifyInApp([u.id], {
@@ -172,8 +204,14 @@ export async function dispatchAlerts(
               const result = await deps.sendWhatsApp?.({
                 phone: '91' + phone,
                 userName: u.full_name,
-                campaignName: process.env.AISENSY_STAFF_INTERVIEW_UPDATE_CAMPAIGN || 'hr_staff_interview_update_v1',
-                templateParams: copy.whatsapp(u.full_name, url),
+                campaignName: process.env.AISENSY_LEADERSHIP_INTERVIEW_CAMPAIGN || 'hr_leadership_interview_v1',
+                // AiSensy numbers the URL variable after the body parameters.
+                templateParams: whatsappParams(
+                  copy,
+                  ids.find((p) => p.id === u.id)?.name || u.full_name,
+                  whatsapp,
+                  payload.event,
+                ).concat(row.id),
               });
               if (!result?.success) throw Error('WhatsApp failed');
             }
@@ -186,7 +224,16 @@ export async function dispatchAlerts(
             payload.delivered = [...done];
             await save();
           }
-          await logDelivery(db, org, row.candidate_id, channel, u.full_name, copy.title, ok, row.position_id);
+          await logDelivery(
+            db,
+            org,
+            row.candidate_id,
+            channel,
+            u.full_name,
+            channel === 'email' ? email.title : copy.title,
+            ok,
+            row.position_id,
+          );
         }
       await save(!failed ? 'completed' : attempt >= 4 ? 'dead' : 'retry');
     } catch (e) {

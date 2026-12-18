@@ -763,3 +763,78 @@ Below are clean, responsive HTML email templates for all notification triggers.
 All templates above are fully wired into the **Omnichannel Notification Matrix** UI (`frontend/components/admin/OmnichannelNotificationSettings.tsx`) and the **WhatsApp/Email Event Processor** (`backend/services/WhatsAppEventProcessor.ts`).
 
 Admins can manage channel toggles (WhatsApp, Email, Push), role routing, and template overrides directly from the **Omnichannel Settings Panel**.
+
+## Leadership interview update
+
+Use `hr_leadership_interview_v1` for the English Utility template and its AiSensy API campaign. This is separate from interviewer reminders. Use positional fields and leave the header and footer empty.
+
+```text
+Hello {{1}},
+
+A candidate interview has been {{2}}.
+
+*Candidate name:* {{3}}
+*Position and department:* {{4}}
+*Interview round and format:* {{5}}
+*Date and time:* {{6}}
+*Interviewer:* {{7}}
+
+{{8}}
+
+Autopilot Offices Recruitment Team
+```
+
+Add one **Visit Website** button labelled **View Interview Details**. Select **URL** and enter the dynamic link in **Button value**. For the current Vercel site use `https://fms-dev-saas-one.vercel.app/interview-brief/{{9}}`. Replace the origin for other deployments before submission. For the button sample, use `12345678-1234-4123-8123-123456789abc`. AiSensy numbers the button after the 8 body fields. Only the interview ID is sent for the URL. Users sign in to view the brief.
+
+| Body field | Sample value |
+| --- | --- |
+| {{1}} | Arun |
+| {{2}} | scheduled |
+| {{3}} | Riya Sharma |
+| {{4}} | Technical Manager (Operations) |
+| {{5}} | L1 - Video interview |
+| {{6}} | Fri, 18 Dec 2026 at 3:00 pm (IST) |
+| {{7}} | Neha Mehta |
+| {{8}} | Sign in below to view the interview details, candidate CV and job description. |
+
+Use a literal space after Hello. The second field also supports rescheduled and cancelled. The last field is the editable recruiter note for scheduling.
+
+After approval, launch the AiSensy API campaign before deploying. Set `AISENSY_LEADERSHIP_INTERVIEW_CAMPAIGN` only if the campaign name differs. Keep `AISENSY_STAFF_INTERVIEW_UPDATE_CAMPAIGN` for interviewers.
+
+## Post-interview report
+
+Use `hr_staff_interview_report_v1` for the English Utility template and AiSensy API campaign, or set `AISENSY_STAFF_INTERVIEW_REPORT_CAMPAIGN` if the campaign name differs.
+
+```text
+Hello {{1}},
+
+The candidate interview has been completed, and the evaluation report is now available.
+
+*Candidate name:* {{2}}
+*Position and department:* {{3}}
+*Interview round:* {{4}}
+
+*Interviewer evaluation*
+{{5}}
+
+*Interviewer remarks*
+{{6}}
+
+Sign in to review the detailed scorecards, AI analysis, candidate CV and job description.
+
+*Autopilot Offices Recruitment Team*
+```
+
+Footer: Automated update · Please do not reply to this message
+
+Choose **URL** and label the button **View Interview Report**. Use `https://fms-dev-saas-one.vercel.app/interview-brief/{{7}}` with the deployed app's origin. The seventh field is the interview ID alone.
+
+| Field | Sample |
+| --- | --- |
+| {{1}} | Arun |
+| {{2}} | Riya Sharma |
+| {{3}} | Technical Manager (Operations) |
+| {{4}} | L1 |
+| {{5}} | Neha Mehta - 4/5 - Proceed |
+| {{6}} | Strong troubleshooting skills and clear communication. |
+| {{7}} | 12345678-1234-4123-8123-123456789abc |
