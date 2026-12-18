@@ -415,7 +415,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                     </div>
                 </section>
             </>}
-            {showNew && context && <NewRequestModal open properties={context.properties} organizationId={orgId} routes={context.routes} departments={context.departments} departmentRoutes={context.department_routes} canSubmit={context.wallet.can_request} blocker={context.wallet.blocker} onClose={() => setShowNew(false)} onCreated={() => { setShowNew(false); void refresh(); }} />}
+            {showNew && context && <NewRequestModal open properties={context.properties} organizationId={orgId} routes={context.routes} departments={context.departments} departmentRoutes={context.department_routes} defaultDepartment={context.requester_department} canSubmit={context.wallet.can_request} blocker={context.wallet.blocker} onClose={() => setShowNew(false)} onCreated={() => { setShowNew(false); void refresh(); }} />}
         </>}
         </>
         )}

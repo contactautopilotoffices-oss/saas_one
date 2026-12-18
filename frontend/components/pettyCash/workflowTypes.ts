@@ -11,6 +11,8 @@ type Person = { id: string; full_name: string; email: string };
 export interface DepartmentRoute { department_id: string; property_id: string | null; allocator_id: string; approver_id: string; allocator?: Person | null; approver?: Person | null }
 export interface Context {
     departments?: Department[]; department_routes?: DepartmentRoute[];
+    /** The signed-in user's own department from their HR profile, when it is an active department. Pre-fills a new request. */
+    requester_department?: string | null;
     /** false until sql/petty_cash_department_routing.sql has been run on the database. */
     department_routing_ready?: boolean;
     counts?: Partial<Record<'mine'|'expenses'|'allocations'|'approvals'|'assigned'|'disbursements'|'reconciliation'|'all',number>> | null; counts_error?: string | null;
