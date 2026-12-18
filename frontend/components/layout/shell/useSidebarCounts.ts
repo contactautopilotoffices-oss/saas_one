@@ -103,7 +103,7 @@ export function useSidebarCounts(): { counts: SidebarCounts; needs: NeedEntry[];
             const needs: NeedEntry[] = [];
             const add = (key: string, label: string, href?: string) => { if ((next[key] || 0) > 0) needs.push({ key, label, count: next[key], href }); };
             add('tickets:mine', 'Requests', orgId ? `/${orgId}/dashboard?tab=requests` : undefined);
-            add('hr:assigned', 'HR requests & grievances', orgId ? `/${orgId}/hr-tickets?tab=tickets` : undefined);
+            add('hr:assigned', 'Requests & Grievances', orgId ? `/${orgId}/hr-tickets?tab=tickets` : undefined);
             add('hr:reply', 'Grievances awaiting your reply', orgId ? `/${orgId}/hr-tickets?tab=tickets` : undefined);
             add('petty_cash', 'Petty Cash', orgId ? `/${orgId}/petty-cash` : undefined);
             Object.keys(next).filter(k => k.startsWith('pa:')).sort().forEach(k => add(k, domainLabel(k.slice(3)), links[k]));

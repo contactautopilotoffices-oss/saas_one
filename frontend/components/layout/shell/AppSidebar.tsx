@@ -251,6 +251,14 @@ export default function AppSidebar({
     const { counts, needs: needEntries } = useSidebarCounts();
     const pathname = usePathname();
     const [query, setQuery] = useState('');
+    const [searchOpen, setSearchOpen] = useState(false);
+    const closeSearch = () => { setQuery(''); setSearchOpen(false); };
+    const toggleSearch = () => {
+        if (searchOpen) { closeSearch(); return; }
+        // From the collapsed rail, open the sidebar first so the search field has room.
+        if (shown && typeof window !== 'undefined' && window.innerWidth >= 1024) toggleCollapsed();
+        setSearchOpen(true);
+    };
     const [menuOpen, setMenuOpen] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
 
@@ -505,39 +513,49 @@ export default function AppSidebar({
                     <X className="w-5 h-5 text-text-secondary" />
                 </button>
 
-                {/* Logo + console name */}
-                <div className={`relative flex-shrink-0 px-5 pt-5 pb-3 ${rail ? 'lg:px-2' : ''}`}>
-                    <PanelToggle collapsed={shown} onToggle={toggleCollapsed} label={shown ? 'Expand sidebar' : 'Collapse sidebar'}
-                        className={`hidden lg:inline-flex ${rail ? 'lg:mx-auto lg:mb-2 lg:flex' : 'lg:absolute lg:right-3 lg:top-4'}`} />
-                    <div className={`flex flex-col items-start gap-1.5 ${hideInRail}`}>
-                        <img src="/autopilot-logo-new.png" alt="Autopilot" className="h-8 w-auto object-contain -ml-1" />
-                        <p className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#5A737A]">{caption}</p>
-                    </div>
-                    {rail && (
-                        <div className="hidden lg:flex lg:justify-center" title={`Autopilot · ${caption}`}>
-                            <img src="/autopilot-logo-new.png" alt="Autopilot" className="h-auto w-14 object-contain" />
+                {/* Header (owner 2026-12-18, like ChatGPT's): logo and console name, then search and collapse as two small
+                    icon buttons. The search field only opens when asked for, so it no longer takes a row all the time. */}
+                <div className={`flex-shrink-0 px-4 pt-4 pb-2 ${rail ? 'lg:px-2' : ''}`}>
+                    <div className={`flex items-center gap-1 ${rail ? 'lg:flex-col lg:gap-1.5' : ''}`}>
+                        <div className={`flex min-w-0 flex-1 flex-col items-start gap-1 pl-1 ${hideInRail}`}>
+                            <img src="/autopilot-logo-new.png" alt="Autopilot" className="h-8 w-auto object-contain -ml-1" />
+                            <p className="truncate text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#5A737A]">{caption}</p>
                         </div>
-                    )}
+                        {rail && (
+                            <div className="hidden lg:mb-1 lg:flex lg:justify-center" title={`Autopilot · ${caption}`}>
+                                <img src="/autopilot-logo-new.png" alt="Autopilot" className="h-auto w-14 object-contain" />
+                            </div>
+                        )}
+                        <button type="button" onClick={toggleSearch} aria-label={searchOpen ? 'Close search' : 'Search pages'}
+                            title={searchOpen ? 'Close search' : 'Search pages'} aria-expanded={searchOpen}
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors duration-150 ${
+                                searchOpen ? 'bg-[#EDF2F3] text-[#3F5559]' : 'text-slate-500 hover:bg-[#EDF2F3] hover:text-[#3F5559]'}`}>
+                            <Search className="h-[18px] w-[18px]" aria-hidden />
+                        </button>
+                        <PanelToggle collapsed={shown} onToggle={toggleCollapsed} label={shown ? 'Expand sidebar' : 'Collapse sidebar'}
+                            className="hidden lg:inline-flex" />
+                    </div>
                 </div>
 
-                {/* Jump to */}
-                <div className={`px-4 pb-2.5 flex-shrink-0 ${hideInRail}`}>
-                    <label className="flex h-10 items-center gap-2 rounded-xl border border-border bg-white px-3 text-slate-500 focus-within:border-[#708F96] focus-within:ring-2 focus-within:ring-[#708F96]/20 dark:bg-transparent">
-                        <Search className="h-4 w-4 shrink-0" aria-hidden />
-                        <span className="sr-only">Jump to a page</span>
-                        <input
-                            type="text"
-                            value={query}
-                            onChange={e => setQuery(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Escape') setQuery(''); }}
-                            placeholder="Jump to…"
-                            className="min-w-0 flex-1 border-0 bg-transparent text-[13px] font-medium text-slate-900 outline-none placeholder:text-slate-400 dark:text-white"
-                        />
-                        {query && (
-                            <button type="button" onClick={() => setQuery('')} aria-label="Clear search" className="rounded p-0.5 hover:bg-muted"><X className="h-3.5 w-3.5" /></button>
-                        )}
-                    </label>
-                </div>
+                {/* Search: opened from the header's search icon */}
+                {searchOpen && (
+                    <div className={`px-4 pb-2.5 flex-shrink-0 ${hideInRail}`}>
+                        <label className="flex h-10 items-center gap-2 rounded-xl border border-[#708F96] bg-white px-3 text-slate-500 ring-2 ring-[#708F96]/20 dark:bg-transparent">
+                            <Search className="h-4 w-4 shrink-0" aria-hidden />
+                            <span className="sr-only">Search pages</span>
+                            <input
+                                type="text"
+                                autoFocus
+                                value={query}
+                                onChange={e => setQuery(e.target.value)}
+                                onKeyDown={e => { if (e.key === 'Escape') { if (query) setQuery(''); else closeSearch(); } }}
+                                placeholder="Search pages…"
+                                className="min-w-0 flex-1 border-0 bg-transparent text-[13px] font-medium text-slate-900 outline-none placeholder:text-slate-400 dark:text-white"
+                            />
+                            <button type="button" onClick={closeSearch} aria-label="Close search" className="rounded p-0.5 hover:bg-muted"><X className="h-3.5 w-3.5" /></button>
+                        </label>
+                    </div>
+                )}
 
                 {/* Main action + shortcuts */}
                 {mainAction && (
@@ -563,7 +581,7 @@ export default function AppSidebar({
                             <div className="space-y-0.5">
                                 {results.map(item => (
                                     <div key={item.id}>
-                                        <Row item={item} rail={false} onNavigate={() => { setQuery(''); close(); }} count={countOf(item)} />
+                                        <Row item={item} rail={false} onNavigate={() => { closeSearch(); close(); }} count={countOf(item)} />
                                         <p className="-mt-1 mb-1 pl-[38px] text-[11px] font-medium text-slate-500">{pathOf.get(item.id)}</p>
                                     </div>
                                 ))}
