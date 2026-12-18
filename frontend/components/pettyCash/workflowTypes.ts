@@ -11,6 +11,8 @@ type Person = { id: string; full_name: string; email: string };
 export interface DepartmentRoute { department_id: string; property_id: string | null; allocator_id: string; approver_id: string; allocator?: Person | null; approver?: Person | null }
 export interface Context {
     departments?: Department[]; department_routes?: DepartmentRoute[];
+    /** false until sql/petty_cash_department_routing.sql has been run on the database. */
+    department_routing_ready?: boolean;
     counts?: Partial<Record<'mine'|'expenses'|'allocations'|'approvals'|'assigned'|'disbursements'|'reconciliation'|'all',number>> | null; counts_error?: string | null;
     organization_id: string; user_id: string; properties: Property[]; configuration_properties: Property[]; routes: Route[];
     caps: { isAdmin: boolean; canManageRouting: boolean; canAllocate: boolean; canApprove: boolean; canDisburse: boolean; allocatesAndApproves?: boolean };

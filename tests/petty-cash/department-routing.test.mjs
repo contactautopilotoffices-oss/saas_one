@@ -113,8 +113,11 @@ test('draft and sent-back requests re-route only when the department or property
 }));
 
 test('super admin reassignment uses department routing and refuses unconfigured people', run(async db => {
-    const r = await create(db, { department: 'Tech' });
+    // Routing saved first, so the request is not moved by the routing change itself.
     await route(db, TECH, null, 17, 17);
+    await db.query('update petty_cash_department_assignments set allocator_id=$1,approver_id=$1', [id(18)]);
+    const r = await create(db, { department: 'Tech' });
+    await db.query('update petty_cash_department_assignments set allocator_id=$1,approver_id=$1', [id(17)]);
     await assert.rejects(act(db, 10, r, 'reassign', { reassign_allocator_id: id(18), reassign_approver_id: id(17) }), /Invalid routing/);
     const moved = await act(db, 10, r, 'reassign');
     assert.deepEqual(people(moved), [id(17), id(17)]);
@@ -147,4 +150,39 @@ test('the SQL editor script matches the migration, and its guard stops on a chan
     await db.exec("CREATE OR REPLACE FUNCTION public.pc_report(actor uuid,org uuid) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$");
     await assert.rejects(db.exec(script), /STOPPED, nothing changed: live public.pc_report/);
     await db.exec('ROLLBACK');
+}));
+
+test('a routing change moves requests still waiting for allocation, and only those', run(async db => {
+    const waiting = await create(db, { department: 'Tech' });
+    const other = await create(db, { department: 'IT' }, 16);
+    assert.deepEqual(people(waiting), [id(12), id(13)]);
+    const saved = await route(db, TECH, null, 17, 18);
+    assert.equal(saved.moved, 1);
+    const read = async r => (await db.query('select * from petty_cash_requests where id=$1', [r.id])).rows[0];
+    let now = await read(waiting);
+    assert.deepEqual(people(now), [id(17), id(18)]);
+    assert.equal(now.version, waiting.version + 1);
+    assert.deepEqual(people(await read(other)), [id(12), id(13)], 'another department is untouched');
+    const { rows } = await db.query("select actor_id,metadata from petty_cash_activity where request_id=$1 and action='reassign'", [waiting.id]);
+    assert.equal(rows.length, 1);
+    assert.deepEqual([rows[0].actor_id, rows[0].metadata.routing_change, rows[0].metadata.before.assigned_allocator_id], [id(10), true, id(12)]);
+    assert.ok((await events(db, waiting)).includes('PETTY_CASH_ROUTING_REASSIGNED'), 'the new people are notified');
+    assert.equal((await route(db, TECH, null, 17, 18)).moved, 0, 'saving the same people again moves nothing');
+    // Once allocated, a request keeps its people.
+    now = await act(db, 17, now, 'allocate', { allocated_amount: 4000 });
+    assert.equal(now.status, 'pending_approval');
+    assert.equal((await route(db, TECH, id(3), 16, 16)).moved, 0);
+    assert.deepEqual(people(await read(now)), [id(17), id(18)]);
+}));
+
+test('a routing change never hands a request to its own requester, and removing a setup moves requests back', run(async db => {
+    const own = await create(db, { department: 'Tech' }, 17);
+    const waiting = await create(db, { department: 'Tech' });
+    assert.equal((await route(db, TECH, null, 17, 18)).moved, 1);
+    const read = async r => people((await db.query('select * from petty_cash_requests where id=$1', [r.id])).rows[0]);
+    assert.deepEqual(await read(own), [id(12), id(13)], 'the requester cannot become their own allocator');
+    assert.deepEqual(await read(waiting), [id(17), id(18)]);
+    const removed = await call(db, 'pc_remove_department_routing', [id(10), id(1), TECH, null]);
+    assert.equal(removed.moved, 1);
+    assert.deepEqual(await read(waiting), [id(12), id(13)]);
 }));
