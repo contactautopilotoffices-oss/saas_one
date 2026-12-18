@@ -4,7 +4,7 @@ import { useParams, usePathname, useSearchParams } from 'next/navigation';
 import { Wallet, Receipt } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { pettyCashCaps } from '@/frontend/lib/pettyCash/roles';
-import { pushDashboardNavigation, pushDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
+import { isSlotConsolePath, pushDashboardNavigation, pushDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
 import { SHELL_ICON_CLASS, shellCountClass, shellItemClass, shellLabelClass } from '@/frontend/components/layout/shell/shellLook';
 
 // shell / rail: drawn as a row of the unified app shell (AppSidebar), owner 2026-11-30.
@@ -19,9 +19,10 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
     if (!org || !pettyCashCaps(membership, org).canSee) return null;
 
     const isDashboard = !!pathname && (pathname.includes('/dashboard') || pathname === '/dashboard');
-    // Property consoles (/property/<id>/staff, /mst, …) show Petty Cash and Reimbursements in place (PropertyFinanceSlot),
-    // so the link only changes ?tab= instead of leaving for /<org>/petty-cash and rebuilding the whole console.
-    const inPropertyConsole = !!pathname && /^\/property\/[^/]+\/(dashboard|staff|mst|security|soft-service-manager)\/?$/.test(pathname);
+    // Property consoles (/property/<id>/staff, /mst, …), Master Admin and Procurement show Petty Cash and Reimbursements
+    // in place (PropertyFinanceSlot), so the link only changes ?tab= instead of leaving for /<org>/petty-cash and
+    // rebuilding the whole console.
+    const inPropertyConsole = isSlotConsolePath(pathname);
     const isTabActive = (isDashboard || inPropertyConsole) && searchParams?.get('tab') === 'petty-cash';
     const isPathActive = !!pathname && /\/petty-cash(\/|$)/.test(pathname);
     const active = isPathActive || isTabActive;

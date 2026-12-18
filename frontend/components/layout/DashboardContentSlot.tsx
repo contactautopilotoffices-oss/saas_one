@@ -4,7 +4,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { isInternalPettyCashRole } from '@/frontend/lib/pettyCash/roles';
-import { pushDashboardNavigation } from '@/frontend/lib/dashboard/orgTabs';
+import { isSlotConsolePath, pushDashboardNavigation } from '@/frontend/lib/dashboard/orgTabs';
 
 export const DashboardContentContext = createContext<ReactNode>(undefined);
 
@@ -37,9 +37,9 @@ export function useDashboardContent() {
             if (value === undefined) search.delete(key); else search.set(key, value);
         }
         const { pathname, hash } = window.location;
-        // A property console (/property/<id>/…) shows Petty Cash in place, so going back to a module stays in place too
-        // (leaving that route tree rebuilt the whole console: owner 2026-12-17, "the whole app reloads").
-        if (pathname.endsWith('/dashboard') || pathname.startsWith('/property/')) {
+        // A property console (/property/<id>/…), Master Admin and Procurement show Petty Cash in place, so going back to a
+        // module stays in place too (leaving that route tree rebuilt the whole console: owner 2026-12-17, "the whole app reloads").
+        if (pathname.endsWith('/dashboard') || pathname.startsWith('/property/') || isSlotConsolePath(pathname)) {
             pushDashboardNavigation(`${pathname}?${search}${hash}`);
         } else {
             const targetPath = typeof params?.orgId === 'string' ? `/${orgId}/dashboard` : '/dashboard';

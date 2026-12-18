@@ -140,7 +140,9 @@ const MasterAdminDashboard = () => {
 
     useEffect(() => {
         const tabParam = searchParams.get('tab');
-        if (tabParam) {
+        // Petty Cash, Reimbursements and Hiring requests are drawn by the page's content slot, not by a tab of this console;
+        // keeping the last real tab means Back from them lands on it instead of an empty screen.
+        if (tabParam && !['petty-cash', 'reimbursements', 'hiring-requests'].includes(tabParam)) {
             setActiveTabRaw(tabParam as Tab);
         }
     }, [searchParams]);

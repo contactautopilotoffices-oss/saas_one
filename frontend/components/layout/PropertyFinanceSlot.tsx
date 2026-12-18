@@ -26,6 +26,9 @@ const HiringRequestsPanel = dynamic(() => import('@/frontend/components/recruitm
  * the whole console, access check and loaders included. Now `?tab=petty-cash` / `?tab=reimbursements` on a property
  * page fills the same content slot the /<org>/petty-cash route uses (DashboardContentContext): the console stays
  * mounted and only its main area changes, both ways.
+ *
+ * Master Admin (/master) and Procurement (/procurement) are outside the /<org>/… layout too and use this the same way
+ * (owner 2026-12-18); there the organisation is the login's own.
  */
 export default function PropertyFinanceSlot({ children }: { children: ReactNode }) {
     const params = useParams();

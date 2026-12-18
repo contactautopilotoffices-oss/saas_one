@@ -6,7 +6,7 @@ import { useParams, usePathname, useSearchParams } from 'next/navigation';
 import { Briefcase } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { SHELL_ICON_CLASS, shellItemClass, shellLabelClass } from '@/frontend/components/layout/shell/shellLook';
-import { pushDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
+import { isInPlaceConsolePath, pushDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
 
 
 const empty={canRaise:false,canOpen:false,pending:0};
@@ -62,8 +62,7 @@ export default function HiringRequestsNavLink({ onNavigate, compact = false, rai
 
     // Owner 2026-12-17: on a console page (the org dashboard or a property console) Hiring requests open in place, in the
     // console's main area (PettyCashShell / PropertyFinanceSlot), instead of leaving for the Recruitment workspace.
-    const inConsole = !!pathname && (/^\/(?:[^/]+\/)?dashboard$/.test(pathname) && !pathname.startsWith('/property/')
-        || /^\/property\/[^/]+\/(dashboard|staff|mst|security|soft-service-manager)\/?$/.test(pathname));
+    const inConsole = isInPlaceConsolePath(pathname);
     const active = !!pathname && (/\/recruitment(\/|$)/.test(pathname) || (inConsole && searchParams?.get('tab') === 'hiring-requests'));
     return (
         <Link
