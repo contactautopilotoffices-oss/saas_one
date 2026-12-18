@@ -236,6 +236,8 @@ export default function DashboardSidebar({
             active: isNavItemActive(item.href),
             beta: item.beta,
             badge: item.badge === 'resumes' && orgId ? <ResumeReminderBadge orgId={orgId} /> : undefined,
+            // HR requests and grievances assigned to this person show as a pending number (and in "Needs you").
+            countKey: item.href.includes('hr-tickets?tab=tickets') || item.label === 'HR & Grievances' ? 'hr:assigned' : undefined,
             // HR and org super admins see every item of their list; other roles see the ones their capabilities allow.
             wrap: (isHrRole || isOrgSuperAdmin) ? undefined : row => (
                 <CapabilityWrapper key={`${item.label}-${item.href}`} domain={item.domain} action="view">{row}</CapabilityWrapper>
@@ -280,6 +282,7 @@ export default function DashboardSidebar({
             add({
                 id: 'grievances',
                 label: isOrgSuperAdmin ? 'HR & Grievances' : 'My Grievances',
+                countKey: isOrgSuperAdmin ? 'hr:assigned' : 'hr:reply',
                 group: 'people',
                 icon: ShieldCheck,
                 href: isOrgSuperAdmin ? `/${orgId}/dashboard?tab=grievance` : `/${orgId}/hr-tickets?tab=tickets`,

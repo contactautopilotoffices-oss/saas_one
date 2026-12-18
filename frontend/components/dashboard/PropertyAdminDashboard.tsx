@@ -745,7 +745,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
         { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
         tabItem('users', 'User Management', 'admin', Users),
         tabItem('escalation', 'Escalation', 'admin', GitBranch),
-        tabItem('grievance', 'Grievances & Tickets', 'people', ShieldCheck),
+        { ...tabItem('grievance', 'Grievances & Tickets', 'people', ShieldCheck), countKey: 'hr:assigned' },
         tabItem('reports', 'Reports', 'insights', FileBarChart),
         { ...tabItem('ai_tickets', 'AI Automation', 'insights', Bot), family: 'AI & Agents' },
     ];

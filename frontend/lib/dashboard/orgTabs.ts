@@ -14,6 +14,13 @@ export function resolveOrgDashboardTab(value: string | null, isOpsSuperAdmin = f
     return value as OrgDashboardTab;
 }
 
+/** A console page that swaps modules in place through ?tab= (the org dashboard, or a property console). */
+export function isInPlaceConsolePath(pathname: string | null | undefined): boolean {
+    if (!pathname) return false;
+    return (/^\/(?:[^/]+\/)?dashboard$/.test(pathname) && !pathname.startsWith('/property/'))
+        || /^\/property\/[^/]+\/(dashboard|staff|mst|security|soft-service-manager)\/?$/.test(pathname);
+}
+
 /** Called by user actions only. Never restore tabs or copy framework history state. */
 export function pushDashboardNavigation(href: string, history = window.history, location = window.location) {
     if (href === `${location.pathname}${location.search}${location.hash}`) return;

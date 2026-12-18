@@ -317,7 +317,7 @@ const SecurityDashboard = () => {
                     tab('diesel', 'Diesel Logger', 'util', Fuel),
                     { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }: { rail: boolean; onNavigate: () => void; count: number }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
                     { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
-                    tab('grievance', 'My Grievances', 'people', ShieldCheck),
+                    { ...tab('grievance', 'My Grievances', 'people', ShieldCheck), countKey: 'hr:reply' },
                 ]}
                 accountItems={[
                     { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },

@@ -3,10 +3,11 @@
 import React, { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
-    BellDot, Building2, ChevronRight, ChevronsUpDown, ClipboardList, LayoutDashboard, LogOut, Pin, Search,
-    SlidersHorizontal, UserCircle, Users, Wallet, X, Zap,
+    BellDot, Building2, ChevronRight, ChevronsUpDown, ClipboardList, FileCheck2, LayoutDashboard, LogOut, Pin, Search,
+    ShieldCheck, SlidersHorizontal, Target, Ticket, UserCircle, Users, Wallet, X, Zap,
 } from 'lucide-react';
 import PanelToggle from '@/frontend/components/ui/PanelToggle';
 import { useAuth } from '@/frontend/context/AuthContext';
@@ -16,7 +17,8 @@ import {
     shellCountClass, shellItemClass, shellLabelClass, type ShellGroupId, type ShellSectionId,
 } from './shellLook';
 import { useStoredValue } from './useStoredValue';
-import { NEEDS_HREF, countFor, useSidebarCounts } from './useSidebarCounts';
+import { countFor, useSidebarCounts, type NeedEntry } from './useSidebarCounts';
+import { isInPlaceConsolePath, pushDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
 
 /**
  * The one sidebar every login gets (owner 2026-11-30). Callers pass only WHAT is in it (caption, quick actions, items,
@@ -102,6 +104,18 @@ export interface AppSidebarProps {
 }
 
 const MAX_PINS = 5;
+
+/** Icon for a "Needs you" module that has no row in this console's menu. */
+function needIcon(key: string): IconType {
+    if (key === 'tickets:mine') return Ticket;
+    if (key.startsWith('hr:')) return ShieldCheck;
+    if (key === 'petty_cash') return Wallet;
+    if (key === 'pa:aop_bounty') return Target;
+    if (key.startsWith('pa:electricity')) return Zap;
+    if (key === 'pa:po_approval' || key === 'pa:invoice_control') return FileCheck2;
+    return BellDot;
+}
+const keysOf = (item: { countKey?: string | string[] }) => (Array.isArray(item.countKey) ? item.countKey : item.countKey ? [item.countKey] : []);
 
 /** One icon per section in the collapsed rail; hovering it opens the section's pages beside the rail. */
 const SECTION_ICONS: Record<ShellSectionId, IconType> = {
@@ -234,7 +248,8 @@ export default function AppSidebar({
     const scope = pinScope || caption;
     const { user: authUser } = useAuth();
     const supabase = useMemo(() => createClient(), []);
-    const { counts, orgId } = useSidebarCounts();
+    const { counts, needs: needEntries } = useSidebarCounts();
+    const pathname = usePathname();
     const [query, setQuery] = useState('');
     const [menuOpen, setMenuOpen] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
@@ -313,9 +328,10 @@ export default function AppSidebar({
         return m;
     }, [sections]);
 
-    const needs = items
-        .map(item => ({ item, count: countOf(item) }))
-        .filter(x => x.count > 0);
+    // "Needs you": the modules with something waiting on this person (owner 2026-12-17: "the module that has a pending
+    // action of that user, not that role"), from their own inbox, assignments and approvals. A console row with the
+    // same count key opens it in place; otherwise the module's own link (the item's deep link) is used.
+    const needs = needEntries.map(entry => ({ entry, item: items.find(i => keysOf(i).includes(entry.key)) }));
     const pinnedItems = pins
         .map(id => items.find(i => i.id === id))
         .filter((i): i is ShellNavItem => !!i && isPinnable(i));
@@ -343,29 +359,36 @@ export default function AppSidebar({
         ? { pinned: pins.includes(item.id), toggle: () => { void togglePin(item.id); } }
         : undefined);
 
-    const needsRow = ({ item, count }: { item: ShellNavItem; count: number }, onNavigate: () => void) => {
-        const keys = Array.isArray(item.countKey) ? item.countKey : item.countKey ? [item.countKey] : [];
-        const fallbackHref = keys.map(k => NEEDS_HREF[k]).find(Boolean);
-        const href = item.href || (item.render && fallbackHref && orgId ? fallbackHref(orgId) : undefined);
-        if (item.render && !href) return null;
-        const Icon = item.icon;
+    const needsRow = ({ entry, item }: { entry: NeedEntry; item?: ShellNavItem }, onNavigate: () => void) => {
+        const Icon = item?.icon || needIcon(entry.key);
         const body = (
             <>
                 <Icon className={`${SHELL_ICON_CLASS} text-[#AA895F]`} />
-                <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                <span className={shellCountClass(false)}>{count}</span>
+                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                <span className={shellCountClass(false)}>{entry.count}</span>
             </>
         );
         const cls = `${shellItemClass(false)} !font-semibold`;
-        const row = href
-            ? <Link key={`need-${item.id}`} href={href} onClick={() => { if (!item.render) item.onSelect?.(); onNavigate(); }} className={cls}>{body}</Link>
-            : <button key={`need-${item.id}`} type="button" onClick={() => { item.onSelect?.(); onNavigate(); }} className={cls}>{body}</button>;
-        return item.wrap ? <React.Fragment key={`need-${item.id}`}>{item.wrap(row)}</React.Fragment> : row;
+        const key = `need-${entry.key}`;
+        let row: React.ReactElement | null = null;
+        if (item && !item.render) {
+            // The console's own row: same place, same in-place switch.
+            row = item.href
+                ? <Link key={key} href={item.href} onClick={() => { item.onSelect?.(); onNavigate(); }} className={cls}>{body}</Link>
+                : <button key={key} type="button" onClick={() => { item.onSelect?.(); onNavigate(); }} className={cls}>{body}</button>;
+        } else if (entry.key === 'petty_cash' && isInPlaceConsolePath(pathname)) {
+            // Petty Cash opens inside the console (see PettyCashNavLink), not on a page of its own.
+            row = <button key={key} type="button" onClick={() => { pushDashboardTab('petty-cash'); onNavigate(); }} className={cls}>{body}</button>;
+        } else if (entry.href) {
+            row = <Link key={key} href={entry.href} onClick={onNavigate} className={cls}>{body}</Link>;
+        }
+        if (!row) return null;
+        return item?.wrap && !item.render ? <React.Fragment key={key}>{item.wrap(row)}</React.Fragment> : row;
     };
 
     /** The collapsed rail (desktop): Needs you, Pinned, then one icon per section. */
     const renderRailIcons = () => {
-        const needTotal = needs.reduce((sum, n) => sum + n.count, 0);
+        const needTotal = needs.reduce((sum, n) => sum + n.entry.count, 0);
         const entries: Array<{ id: string; label: string; icon: IconType; active: boolean; count: number; dot: boolean }> = [];
         if (needs.length) entries.push({ id: 'needs', label: 'Needs you', icon: BellDot, active: false, count: needTotal, dot: false });
         if (pinnedItems.length) entries.push({ id: 'pinned', label: 'Pinned', icon: Pin, active: false, count: 0, dot: false });

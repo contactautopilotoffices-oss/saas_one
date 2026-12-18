@@ -640,7 +640,7 @@ export default function ProcurementDashboard() {
         },
         // Petty Cash and Hiring requests draw themselves and decide on their own whether to show
         { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
-        tabItem('grievance', 'My Grievances', 'people', ShieldCheck),
+        { ...tabItem('grievance', 'My Grievances', 'people', ShieldCheck), countKey: 'hr:reply' },
         { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
         tabItem('monthly-feedback', 'Monthly Feedback Reports', 'insights', MessageSquarePlus),
         tabItem('stock-settings', 'Stock Settings', 'admin', Box),

@@ -93,7 +93,7 @@ const NAV: NavItem[] = [
     { id: 'electricity_logger', label: 'Electricity Logger', family: 'Electricity', childLabel: 'Logger', countKey: 'pa:electricity_dispute', icon: Zap, group: 'util' },
     { id: 'candidates', label: 'Recruitment', icon: UserSearch, group: 'people' },
     { id: 'escalation', label: 'Escalation', icon: GitBranch, group: 'people' },
-    { id: 'grievance', label: 'My Grievances', icon: ShieldCheck, group: 'people' },
+    { id: 'grievance', label: 'My Grievances', countKey: 'hr:reply', icon: ShieldCheck, group: 'people' },
     { id: 'org_progress', label: 'Org Progress', family: 'Org performance', icon: TrendingUp, group: 'insights' },
     { id: 'org_efficiency', label: 'Org Efficiency', family: 'Org performance', icon: Gauge, group: 'insights' },
     { id: 'brain', label: 'Brain', family: 'AI & Agents', icon: BrainCircuit, group: 'insights' },
