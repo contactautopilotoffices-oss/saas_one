@@ -8,7 +8,9 @@ interface Candidate { id: string; full_name: string; email: string; roles?: stri
 interface Assignment { property_id: string; kind: string; user_id: string; is_primary: boolean; property?: { name: string; petty_cash_proof_threshold?: number } }
 interface RoutingConfig { assignments: Assignment[]; department_assignments?: DepartmentRoute[] }
 export default function PropertyRoutingSettings({ context, revision, onSaved }: { context: Context; revision?: number; onSaved: () => void }) {
-    const departments = context.departments || [];
+    // Off until sql/petty_cash_department_routing.sql has been run: then only property routing, with two different people, can be saved.
+    const departmentsOn = context.department_routing_ready !== false;
+    const departments = departmentsOn ? context.departments || [] : [];
     // Empty department = the property's own routing. Empty property (departments only) = all properties.
     const [department, setDepartment] = useState('');
     const [property, setProperty] = useState(context.configuration_properties[0]?.id || '');
@@ -58,8 +60,8 @@ export default function PropertyRoutingSettings({ context, revision, onSaved }: 
     }, [department, property, context.organization_id, revision, retry]);
     const options = users.map(user => ({ value: user.id, label: user.full_name || user.email, description: user.email || undefined, searchText: `${user.roles?.join(' ') || ''} ${user.property_association || ''}` }));
     const unavailable = (!loading && allocator && !users.some(user => user.id === allocator)) || (!loading && approver && !users.some(user => user.id === approver));
-    const ready = !loading && !error && !busy && (property || department) && allocator && approver && !unavailable;
     const samePerson = !!allocator && allocator === approver;
+    const ready = !loading && !error && !busy && (property || department) && allocator && approver && !unavailable && (departmentsOn || !samePerson);
     const departmentName = departments.find(item => item.id === department)?.name || '';
     const propertyName = (id: string | null) => id ? context.configuration_properties.find(item => item.id === id)?.name || 'Unavailable property' : 'All properties';
     const saved = departmentRows.find(row => row.department_id === department && (row.property_id || '') === property);
@@ -71,20 +73,22 @@ export default function PropertyRoutingSettings({ context, revision, onSaved }: 
         if (value && !department) setProperty('');
         if (!value && !property) setProperty(context.configuration_properties[0]?.id || '');
     };
+    // Requests of the department still waiting for allocation follow a routing change (pc_reroute_pending).
+    const movedNote = (moved?: number) => moved ? ` ${moved} request${moved === 1 ? '' : 's'} waiting for allocation moved to the new people.` : '';
     const remove = async (row: DepartmentRoute, name: string) => {
         if (!window.confirm(`Remove the ${name} routing for ${propertyName(row.property_id)}? New requests will use the next routing that applies.`)) return;
         setBusy(true); setMessage(''); setError('');
         try {
-            await pcFetch('/api/petty-cash/assignments', pcJson({ organization_id: context.organization_id, department_id: row.department_id, property_id: row.property_id }, 'DELETE'));
+            const removed = await pcFetch<{ routing?: { moved?: number } }>('/api/petty-cash/assignments', pcJson({ organization_id: context.organization_id, department_id: row.department_id, property_id: row.property_id }, 'DELETE'));
             setDepartmentRows(rows => rows.filter(item => item.department_id !== row.department_id || item.property_id !== row.property_id));
             if (row.department_id === department && (row.property_id || '') === property) { setAllocator(''); setApprover(''); }
-            setMessage(`${name} routing removed for ${propertyName(row.property_id)}.`); onSaved();
+            setMessage(`${name} routing removed for ${propertyName(row.property_id)}.${movedNote(removed.routing?.moved)}`); onSaved();
         } catch (reason) { setError(reason instanceof Error ? reason.message : 'Remove failed'); } finally { setBusy(false); }
     };
     return <form className="pc-panel rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm overflow-hidden" onSubmit={async event => {
         event.preventDefault(); if (!ready) return; setBusy(true); setMessage(''); setError('');
         try {
-            await pcFetch('/api/petty-cash/assignments', pcJson({
+            const result = await pcFetch<{ routing?: { moved?: number } }>('/api/petty-cash/assignments', pcJson({
                 organization_id: context.organization_id,
                 ...(department ? { department_id: department } : {}),
                 property_id: property || null,
@@ -103,7 +107,7 @@ export default function PropertyRoutingSettings({ context, revision, onSaved }: 
                 // Re-opening this property before the context reload finishes must show the value just saved.
                 configured.current = configured.current.map(item => item.id === property ? { ...item, petty_cash_allow_bill_pending: allowBillPending } : item);
             }
-            setMessage(department ? `${departmentName} routing saved for ${propertyName(property || null)}. New requests will use it.` : 'Routing and bill rules saved. New requests and expenses will use these rules.'); onSaved();
+            setMessage(department ? `${departmentName} routing saved for ${propertyName(property || null)}. New requests will use it.${movedNote(result.routing?.moved)}` : 'Routing and bill rules saved. New requests and expenses will use these rules.'); onSaved();
         } catch (reason) { setError(reason instanceof Error ? reason.message : 'Save failed'); } finally { setBusy(false); }
     }}>
         <div className="pc-panel-heading p-6 border-b border-slate-100 dark:border-[#30363d] flex items-center gap-3.5"><div className="pc-icon-tile w-11 h-11 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0"><Building2 size={20} /></div><div><h2 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">Department & Property Routing</h2><p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Set the allocator and approver for a department, then for the properties under it. A department without its own setup uses the property routing.</p></div></div>
@@ -111,7 +115,7 @@ export default function PropertyRoutingSettings({ context, revision, onSaved }: 
             <div className="pc-routing-body space-y-5 p-6">
                 <div className="grid md:grid-cols-2 gap-4">
                     <div>
-                        <SearchableSelect label="Department" value={department} options={[{ value: '', label: 'No department (property routing)' }, ...departments.map(item => ({ value: item.id, label: item.name }))]} onChange={chooseDepartment} disabled={busy} />
+                        <SearchableSelect label="Department" value={department} options={[{ value: '', label: 'No department (property routing)' }, ...departments.map(item => ({ value: item.id, label: item.name }))]} onChange={chooseDepartment} disabled={busy || !departmentsOn} />
                     </div>
                     <div>
                         <SearchableSelect label="Property" value={property} options={[...(department ? [{ value: '', label: 'All properties' }] : []), ...context.configuration_properties.map(item => ({ value: item.id, label: item.name }))]} onChange={setProperty} disabled={busy} />
@@ -148,10 +152,11 @@ export default function PropertyRoutingSettings({ context, revision, onSaved }: 
                     </span>
                 </label>}
                 <div className="grid md:grid-cols-2 gap-4">
-                    <div className="pc-routing-stage"><div className="flex items-center gap-2 text-primary mb-3"><UserRound size={18} /><span className="text-xs font-semibold uppercase tracking-wider">1 · Allocation</span></div><SearchableSelect label="Allocator" value={allocator} options={options} onChange={setAllocator} disabled={busy || loading || !!error} emptyMessage="No eligible users match your search." /><p className="pc-help">Reviews the request and decides the cash amount.</p></div>
-                    <div className="pc-routing-stage"><div className="flex items-center gap-2 text-primary mb-3"><ShieldCheck size={18} /><span className="text-xs font-semibold uppercase tracking-wider">2 · Approval</span></div><SearchableSelect label="Approver" value={approver} options={options} onChange={setApprover} disabled={busy || loading || !!error} emptyMessage="No eligible users match your search." /><p className="pc-help">Approves the allocation before Accounts makes payment.</p></div>
+                    <div className="pc-routing-stage"><div className="flex items-center gap-2 text-primary mb-3"><UserRound size={18} /><span className="text-xs font-semibold uppercase tracking-wider">1 · Allocation</span></div><SearchableSelect label="Allocator" value={allocator} options={options} onChange={value => { setAllocator(value); if (!departmentsOn && value === approver) setApprover(''); }} disabled={busy || loading || !!error} emptyMessage="No eligible users match your search." /><p className="pc-help">Reviews the request and decides the cash amount.</p></div>
+                    <div className="pc-routing-stage"><div className="flex items-center gap-2 text-primary mb-3"><ShieldCheck size={18} /><span className="text-xs font-semibold uppercase tracking-wider">2 · Approval</span></div><SearchableSelect label="Approver" value={approver} options={departmentsOn ? options : options.filter(option => option.value !== allocator)} onChange={setApprover} disabled={busy || loading || !!error} emptyMessage="No eligible users match your search." /><p className="pc-help">Approves the allocation before Accounts makes payment.</p></div>
                 </div>
-                {samePerson && <p role="status" className="pc-notice">Same person for both: they get one &quot;Allocate &amp; Approve&quot; step, then the request goes straight to Accounts for payment.</p>}
+                {!departmentsOn && <p role="status" className="pc-notice"><span>Department routing is not switched on for this database yet. Run <code>sql/petty_cash_department_routing.sql</code> in the Supabase SQL editor, then press Refresh. Until then you can set property routing here, with two different people.</span></p>}
+                {samePerson && departmentsOn && <p role="status" className="pc-notice">Same person for both: they get one &quot;Allocate &amp; Approve&quot; step, then the request goes straight to Accounts for payment.</p>}
                 {department && !loading && !error && !saved && <p className="pc-help">{departmentName} has no setup for {propertyName(property || null)} yet. Until you save one, its requests use {inherits}.</p>}
                 {loading && <p role="status" className="flex items-center gap-2 text-sm text-text-secondary"><Loader2 size={16} className="animate-spin" />Loading routing…</p>}
                 {!loading && !error && !users.length && <p className="pc-notice">No eligible internal users are available here. Check their active property or organization memberships.</p>}
@@ -175,7 +180,7 @@ export default function PropertyRoutingSettings({ context, revision, onSaved }: 
                     </table>
                 </div>}
             </div>
-            <div className="pc-panel-footer"><p className="text-xs text-text-secondary max-w-lg">Choose the same person twice for one-step approval. Changes apply to new requests; existing requests keep their assigned users.</p><Button disabled={!ready} className="gap-2 shrink-0" type="submit">{busy ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}{busy ? 'Saving…' : 'Save routing'}</Button></div>
+            <div className="pc-panel-footer"><p className="text-xs text-text-secondary max-w-lg">{departmentsOn ? 'Choose the same person twice for one-step approval. ' : ''}Changes apply to new requests and to requests still waiting for allocation. Requests already allocated keep their people.</p><Button disabled={!ready} className="gap-2 shrink-0" type="submit">{busy ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}{busy ? 'Saving…' : 'Save routing'}</Button></div>
         </>}
     </form>;
 }

@@ -10,6 +10,8 @@
 --
 -- Function bodies are the latest repo versions with only those changes:
 --   pc_action 20261207000002, pc_create_request 20261004000001, pc_set_routing + pc_report 20261030000001.
+-- * Saving or removing a department setup moves that department's requests still waiting for allocation to the
+--   people the routing now gives. Requests already allocated keep their people.
 -- Safe to run before the app is deployed, and safe to run twice.
 BEGIN;
 
@@ -71,6 +73,27 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=public AS $$
   WHERE d.organization_id=org AND lower(trim(x.name))=lower(trim(dept)) AND (d.property_id IS NULL OR d.property_id=prop)
   AND member=CASE stage WHEN 'allocator' THEN d.allocator_id ELSE d.approver_id END); $$;
 
+-- Requests still waiting for allocation follow the department's current routing; later stages keep their people.
+-- Skipped: a request whose new person is its own requester, or is inactive. Each move is logged and notified as a reassignment.
+CREATE OR REPLACE FUNCTION public.pc_reroute_pending(actor uuid,org uuid,dept uuid) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
+DECLARE r petty_cash_requests; a uuid; b uuid; moved integer:=0;
+BEGIN
+ FOR r IN SELECT q.* FROM petty_cash_requests q JOIN departments x ON x.id=dept AND lower(trim(x.name))=lower(trim(q.department))
+  WHERE q.organization_id=org AND q.status='submitted' AND q.workflow_version=2 ORDER BY q.created_at,q.id FOR UPDATE OF q LOOP
+  SELECT s.allocator_id,s.approver_id INTO a,b FROM pc_resolve_routing(org,r.property_id,r.department) s;
+  CONTINUE WHEN a IS NULL OR b IS NULL OR r.requester_id IN (a,b)
+   OR (a IS NOT DISTINCT FROM r.assigned_allocator_id AND b IS NOT DISTINCT FROM r.assigned_approver_id)
+   OR NOT pc_internal(a,org,r.property_id) OR NOT pc_internal(b,org,r.property_id);
+  UPDATE petty_cash_requests SET assigned_allocator_id=a,assigned_approver_id=b,version=version+1,updated_at=now() WHERE id=r.id;
+  INSERT INTO petty_cash_activity(request_id,organization_id,actor_id,action,from_status,to_status,remark,metadata)
+  VALUES(r.id,org,actor,'reassign','submitted','submitted','Routing changed',jsonb_build_object('routing_change',true,
+   'before',jsonb_build_object('assigned_allocator_id',r.assigned_allocator_id,'assigned_approver_id',r.assigned_approver_id)));
+  moved:=moved+1;
+ END LOOP;
+ RETURN moved;
+END; $$;
+
 CREATE OR REPLACE FUNCTION public.pc_set_department_routing(actor uuid,org uuid,dept uuid,prop uuid,allocator uuid,approver uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 DECLARE member uuid;
@@ -92,10 +115,10 @@ BEGIN
   INSERT INTO petty_cash_department_assignments(organization_id,department_id,property_id,allocator_id,approver_id,updated_by) VALUES(org,dept,prop,allocator,approver,actor);
  END IF;
  INSERT INTO petty_cash_configuration_activity(organization_id,property_id,department_id,actor_id,allocator_id,approver_id) VALUES(org,prop,dept,actor,allocator,approver);
- RETURN jsonb_build_object('department_id',dept,'property_id',prop,'allocator_id',allocator,'approver_id',approver);
+ RETURN jsonb_build_object('department_id',dept,'property_id',prop,'allocator_id',allocator,'approver_id',approver,'moved',pc_reroute_pending(actor,org,dept));
 END; $$;
 
--- New requests go back to the next routing that applies; existing requests keep their people.
+-- New requests, and requests still waiting for allocation, go back to the next routing that applies.
 CREATE OR REPLACE FUNCTION public.pc_remove_department_routing(actor uuid,org uuid,dept uuid,prop uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 DECLARE old petty_cash_department_assignments;
@@ -105,7 +128,7 @@ BEGIN
  DELETE FROM petty_cash_department_assignments d WHERE d.organization_id=org AND d.department_id=dept AND d.property_id IS NOT DISTINCT FROM prop RETURNING * INTO old;
  IF old.id IS NULL THEN RAISE EXCEPTION 'Department routing is not set'; END IF;
  INSERT INTO petty_cash_configuration_activity(organization_id,property_id,department_id,actor_id,allocator_id,approver_id,removed) VALUES(org,prop,dept,actor,old.allocator_id,old.approver_id,true);
- RETURN jsonb_build_object('department_id',dept,'property_id',prop,'removed',true);
+ RETURN jsonb_build_object('department_id',dept,'property_id',prop,'removed',true,'moved',pc_reroute_pending(actor,org,dept));
 END; $$;
 
 -- Same as 2026-10-30 except the allocator and approver may be the same person.
@@ -348,17 +371,19 @@ CREATE OR REPLACE FUNCTION public.pc_report(actor uuid,org uuid) RETURNS jsonb L
 
 REVOKE ALL ON FUNCTION public.pc_resolve_routing(uuid,uuid,text), public.pc_is_routed(uuid,uuid,text,uuid,text),
  public.pc_set_department_routing(uuid,uuid,uuid,uuid,uuid,uuid), public.pc_remove_department_routing(uuid,uuid,uuid,uuid),
+ public.pc_reroute_pending(uuid,uuid,uuid),
  public.pc_set_routing(uuid,uuid,uuid,uuid,uuid[],uuid[],numeric), public.pc_create_request(uuid,uuid,jsonb),
  public.pc_action(uuid,uuid,text,jsonb), public.pc_report(uuid,uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.pc_resolve_routing(uuid,uuid,text), public.pc_is_routed(uuid,uuid,text,uuid,text),
  public.pc_set_department_routing(uuid,uuid,uuid,uuid,uuid,uuid), public.pc_remove_department_routing(uuid,uuid,uuid,uuid),
+ public.pc_reroute_pending(uuid,uuid,uuid),
  public.pc_set_routing(uuid,uuid,uuid,uuid,uuid[],uuid[],numeric), public.pc_create_request(uuid,uuid,jsonb),
  public.pc_action(uuid,uuid,text,jsonb), public.pc_report(uuid,uuid) TO service_role;
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;
 
--- Checks (read-only). Expected: table_ready = true, department_setups = 0 on the first run, functions_ready = 4.
+-- Checks (read-only). Expected: table_ready = true, department_setups = 0 on the first run, functions_ready = 5.
 SELECT to_regclass('public.petty_cash_department_assignments') IS NOT NULL AS table_ready,
  (SELECT count(*) FROM public.petty_cash_department_assignments) AS department_setups,
- (SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN ('pc_resolve_routing','pc_is_routed','pc_set_department_routing','pc_remove_department_routing')) AS functions_ready;
+ (SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname IN ('pc_resolve_routing','pc_is_routed','pc_set_department_routing','pc_remove_department_routing','pc_reroute_pending')) AS functions_ready;

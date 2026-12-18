@@ -315,6 +315,8 @@ export default function ConsolidatedOverview({
             .sort((a, b) => a.label.localeCompare(b.label));
     }, [contextProp, rows]);
 
+    // The report carries each request's department only after sql/petty_cash_department_routing.sql has been run.
+    const departmentsOn = contextProp?.department_routing_ready !== false;
     const allDepartments = useMemo(() => [...new Set([...(contextProp?.departments || []).map(d => d.name), ...rows.map(r => r.department || '').filter(Boolean)])].sort((a, b) => a.localeCompare(b)), [contextProp, rows]);
 
     const baseFiltered = useMemo(() => {
@@ -893,10 +895,11 @@ export default function ConsolidatedOverview({
                             label="Department"
                             value={department}
                             options={[
-                                { value: '', label: `All departments (${allDepartments.length})` },
-                                ...allDepartments.map(name => ({ value: name, label: name }))
+                                { value: '', label: departmentsOn ? `All departments (${allDepartments.length})` : 'All departments (not switched on yet)' },
+                                ...(departmentsOn ? allDepartments.map(name => ({ value: name, label: name })) : [])
                             ]}
                             onChange={pick(setDepartment)}
+                            disabled={!departmentsOn}
                         />
                     </div>
 
