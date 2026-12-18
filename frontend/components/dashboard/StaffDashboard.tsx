@@ -127,7 +127,7 @@ interface Ticket {
 
 const StaffDashboard = () => {
     usePreloadTabs(TAB_PRELOADS);
-    const { dashboardContent, dashboardPropertyId, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, dashboardPropertyId, navigateDashboard } = useDashboardContent();
     const { user, signOut, membership } = useAuth();
     const params = useParams();
     const router = useRouter();
@@ -550,21 +550,20 @@ const StaffDashboard = () => {
                 ]}
                 items={[
                     tab('dashboard', 'Dashboard', 'home', LayoutDashboard),
-                    tab('requests', 'Requests', 'work', Ticket),
+                    { ...tab('requests', 'Requests', 'work', Ticket), countKey: 'tickets:mine' },
                     tab('guest_experience', 'Client Support', 'work', Ticket),
-                    tab('flow-map', 'Live Flow Map', 'work', Activity),
                     tab('visitors', 'Visitors', 'ops', UsersRound),
                     tab('rooms', 'Meeting Rooms', 'ops', Calendar),
                     tab('stock', 'Stock Management', 'ops', Package),
-                    tab('checklist', 'Checklists', 'ops', ClipboardList),
-                    tab('ppm', 'PPM Calendar', 'ops', Calendar),
-                    tab('assets', 'Assets', 'ops', Wrench),
+                    { ...tab('checklist', 'Checklists', 'ops', ClipboardList), family: 'Maintenance', familyIcon: Wrench },
+                    { ...tab('ppm', 'PPM Calendar', 'ops', Calendar), family: 'Maintenance', familyIcon: Wrench },
+                    { ...tab('assets', 'Assets', 'ops', Wrench), family: 'Maintenance', familyIcon: Wrench },
                     tab('diesel', 'Diesel Logger', 'util', Fuel),
                     ...(canAccessElectricityLogger(userRole) ? [tab('electricity', 'Electricity Logger', 'util', Zap)] : []),
                     tab('water', 'Water Logger', 'util', Droplets),
-                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }: { rail: boolean; onNavigate: () => void; count: number }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
                     { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
-                    tab('grievance', 'My Grievances', 'people', ShieldCheck),
+                    { ...tab('grievance', 'My Grievances', 'people', ShieldCheck), countKey: 'hr:reply' },
                 ]}
                 accountItems={[
                     { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
@@ -580,10 +579,10 @@ const StaffDashboard = () => {
             />
 
             {/* Main Content */}
-            <div className={`flex-1 min-w-0 overflow-x-hidden flex flex-col bg-background relative transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <div data-shell-content className={`flex-1 min-w-0 overflow-x-hidden flex flex-col bg-background relative ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
-                    title={TAB_LABELS[activeTab] ?? 'Staff Portal'}
+                    title={dashboardContent !== undefined ? dashboardTitle : (TAB_LABELS[activeTab] ?? 'Staff Portal')}
                     onOpenMenu={() => setSidebarOpen(true)}
                     showPendingBell
                     actions={

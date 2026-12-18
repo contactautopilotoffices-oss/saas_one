@@ -39,6 +39,8 @@ import TabLoading from './TabLoading';
 // dashboard itself downloads sooner and they arrive right after it, before anyone clicks (performance plan Phase 8).
 // FeedbackModal stays a normal import: the always-loaded sidebar uses it too, so moving it would save nothing.
 const VendorExportModal = dynamic(() => import('@/frontend/components/vendor/VendorExportModal'), { loading: () => null });
+// Meetings (Ira) inside the console (owner 2026-12-17: no app reload when moving between modules).
+const MeetingsHome = dynamic(() => import('@/frontend/components/meetings/MeetingsHome'), { loading: () => <p role="status" className="p-6 text-sm text-text-secondary">Loading meetings…</p> });
 const TicketCreateModal = dynamic(() => import('@/frontend/components/tickets/TicketCreateModal'), { loading: () => null });
 const AddMemberModal = dynamic(() => import('./InviteMemberModal'), { loading: () => null });
 const StockMovementModal = dynamic(() => import('@/frontend/components/stock/StockMovementModal'), { loading: () => null });
@@ -102,7 +104,7 @@ const TAB_PRELOADS = [
 ];
 
 // Types
-type Tab = 'overview' | 'requests' | 'guest_experience' | 'reports' | 'users' | 'visitors' | 'rooms' | 'diesel' | 'diesel_analytics' | 'electricity' | 'electricity_analytics' | 'cafeteria' | 'settings' | 'profile' | 'units' | 'vendor_revenue' | 'stock' | 'checklist' | 'escalation' | 'ppm' | 'procurement' | 'roster' | 'water' | 'water_analytics' | 'ai_tickets' | 'grievance' | 'assets' | 'tasks' | 'meeting_assistant' | 'petty-cash';
+type Tab = 'overview' | 'meetings' | 'requests' | 'guest_experience' | 'reports' | 'users' | 'visitors' | 'rooms' | 'diesel' | 'diesel_analytics' | 'electricity' | 'electricity_analytics' | 'cafeteria' | 'settings' | 'profile' | 'units' | 'vendor_revenue' | 'stock' | 'checklist' | 'escalation' | 'ppm' | 'procurement' | 'roster' | 'water' | 'water_analytics' | 'ai_tickets' | 'grievance' | 'assets' | 'tasks' | 'meeting_assistant' | 'petty-cash';
 
 const VALID_PROPERTY_TABS: readonly Tab[] = [
     'overview', 'requests', 'guest_experience', 'reports', 'users', 'visitors',
@@ -110,7 +112,7 @@ const VALID_PROPERTY_TABS: readonly Tab[] = [
     'cafeteria', 'settings', 'profile', 'units', 'vendor_revenue', 'stock',
     'checklist', 'escalation', 'ppm', 'procurement', 'roster', 'water',
     'water_analytics', 'ai_tickets', 'grievance', 'assets', 'tasks',
-    'petty-cash', 'meeting_assistant'
+    'petty-cash', 'meeting_assistant', 'meetings'
 ] as const;
 
 interface Property {
@@ -346,7 +348,7 @@ const PropertySelectorDropdown = memo(function PropertySelectorDropdown({
 
 const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDashboardProps = {}) => {
     usePreloadTabs(TAB_PRELOADS);
-    const { dashboardContent, dashboardPropertyId, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, dashboardPropertyId, navigateDashboard } = useDashboardContent();
     const { user, signOut, membership } = useAuth();
     const { theme, toggleTheme } = useTheme();
     const params = useParams();
@@ -704,7 +706,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
 
     const userName = user?.user_metadata?.full_name || user?.email || (isOpsSuperAdmin ? 'Ops Super Admin' : 'Property Admin');
     const userPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
-    const headerTitle = dashboardContent !== undefined && searchParams.get('tab') === 'reimbursements' ? 'Reimbursements'
+    const headerTitle = dashboardContent !== undefined ? (dashboardTitle || 'Petty Cash')
         : openTab === 'ppm' ? 'Planned Preventive Maintenance'
         : openTab === 'rooms' ? 'Meeting Rooms'
         : openTab === 'tasks' ? 'Task Manager'
@@ -716,36 +718,36 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     const shellOrgId = property?.organization_id || membership?.org_id;
     const navItems: ShellNavItem[] = [
         tabItem('overview', 'Dashboard', 'home', LayoutDashboard),
-        tabItem('requests', 'Requests', 'work', Ticket),
+        { ...tabItem('requests', 'Requests', 'work', Ticket), countKey: 'tickets:mine' },
         tabItem('guest_experience', 'Client Support', 'work', Smartphone),
         tabItem('tasks', 'Task Manager', 'work', ClipboardList),
         ...(isElevatedRole && shellOrgId
-            ? [{ id: 'meetings-ira', label: 'Meetings (Ira)', group: 'work' as const, icon: Mic, onSelect: () => router.push(`/${shellOrgId}/meetings`) }]
+            ? [{ ...tabItem('meetings', 'Meetings (Ira)', 'work', Mic), family: 'Meetings' }]
             : []),
-        ...(isOpsSuperAdmin ? [tabItem('meeting_assistant', 'Meeting Assistant', 'work', Mic)] : []),
+        ...(isOpsSuperAdmin ? [{ ...tabItem('meeting_assistant', 'Meeting Assistant', 'work', Mic), family: 'Meetings' }] : []),
         tabItem('visitors', 'Visitor Management', 'ops', UsersRound),
         tabItem('rooms', 'Meeting Rooms', 'ops', Calendar),
         tabItem('roster', 'Roster Management', 'ops', CalendarDays),
         tabItem('stock', 'Stock Management', 'ops', Package),
-        tabItem('checklist', 'Checklists', 'ops', ClipboardCheck),
-        tabItem('ppm', 'PPM', 'ops', CalendarDays),
-        tabItem('assets', 'Assets', 'ops', QrCode),
+        { ...tabItem('checklist', 'Checklists', 'ops', ClipboardCheck), family: 'Maintenance' },
+        { ...tabItem('ppm', 'PPM', 'ops', CalendarDays), family: 'Maintenance' },
+        { ...tabItem('assets', 'Assets', 'ops', QrCode), family: 'Maintenance' },
         tabItem('vendor_revenue', 'Cafeteria Revenue', 'ops', Coffee),
-        tabItem('diesel', 'Diesel Logger', 'util', Fuel),
-        tabItem('diesel_analytics', 'Diesel Analytics', 'util', Fuel),
-        tabItem('electricity', 'Electricity Logger', 'util', Zap),
-        tabItem('electricity_analytics', 'Electricity Analytics', 'util', Zap),
-        tabItem('water', 'Water Logger', 'util', Droplets),
-        tabItem('water_analytics', 'Water Analytics', 'util', Droplets),
+        { ...tabItem('diesel', 'Diesel Logger', 'util', Fuel), family: 'Diesel', childLabel: 'Logger' },
+        { ...tabItem('diesel_analytics', 'Diesel Analytics', 'util', Fuel), family: 'Diesel', childLabel: 'Analytics' },
+        { ...tabItem('electricity', 'Electricity Logger', 'util', Zap), family: 'Electricity', childLabel: 'Logger', countKey: 'pa:electricity_dispute' },
+        { ...tabItem('electricity_analytics', 'Electricity Analytics', 'util', Zap), family: 'Electricity', childLabel: 'Analytics', countKey: 'pa:electricity_payment' },
+        { ...tabItem('water', 'Water Logger', 'util', Droplets), family: 'Water', childLabel: 'Logger' },
+        { ...tabItem('water_analytics', 'Water Analytics', 'util', Droplets), family: 'Water', childLabel: 'Analytics' },
         // Petty Cash and Hiring requests draw themselves and decide on their own whether to show
-        { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+        { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
         tabItem('procurement', 'Procurement', 'fin', ShoppingCart),
         { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
-        tabItem('users', 'User Management', 'people', Users),
-        tabItem('escalation', 'Escalation', 'people', GitBranch),
-        tabItem('grievance', 'Grievances & Tickets', 'people', ShieldCheck),
+        tabItem('users', 'User Management', 'admin', Users),
+        tabItem('escalation', 'Escalation', 'admin', GitBranch),
+        { ...tabItem('grievance', 'Grievances & Tickets', 'people', ShieldCheck), countKey: 'hr:assigned' },
         tabItem('reports', 'Reports', 'insights', FileBarChart),
-        tabItem('ai_tickets', 'AI Automation', 'insights', Bot),
+        { ...tabItem('ai_tickets', 'AI Automation', 'insights', Bot), family: 'AI & Agents' },
     ];
 
     return (
@@ -803,7 +805,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
             }
 
             {/* Main Content */}
-            <main className={`flex-1 min-w-0 overflow-x-hidden flex flex-col bg-white relative z-10 transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main data-shell-content className={`flex-1 min-w-0 overflow-x-hidden flex flex-col bg-white relative z-10 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
                 {/* Header: the unified app shell's top bar (owner 2026-11-30). The overview draws its own title row. */}
                 {openTab !== 'overview' && (
@@ -868,6 +870,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                                 <PettyCashDashboard orgId={property?.organization_id || membership?.org_id || undefined} />
                             </div>
                         )}
+                        {openTab === 'meetings' && shellOrgId && <MeetingsHome orgId={shellOrgId} embedded />}
 
                         {openTab === 'water_analytics' && property && <WaterAnalyticsDashboard propertyId={property.id} />}
                         {openTab === 'guest_experience' && property && <GuestExperienceDashboard propertyId={property.id} />}

@@ -65,7 +65,7 @@ interface SoftServiceManagerDashboardProps {
 }
 
 const SoftServiceManagerDashboard: React.FC<SoftServiceManagerDashboardProps> = ({ propertyId, userRole = '' }) => {
-    const { dashboardContent, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, navigateDashboard } = useDashboardContent();
     const searchParams = useSearchParams();
     const router = useRouter();
     const { user, signOut, membership } = useAuth();
@@ -150,13 +150,13 @@ const SoftServiceManagerDashboard: React.FC<SoftServiceManagerDashboardProps> = 
                     // (quick action above). Supervisors and managers only, like Stock and Scanner.
                     ...(isManager ? [
                         { id: 'stock', label: 'Stock Management', group: 'ops' as const, icon: Package, active: activeTab === 'stock', onSelect: () => handleTabChange('stock') },
-                        { id: 'requests', label: 'Requests', group: 'work' as const, icon: Ticket, active: activeTab === 'requests', onSelect: () => handleTabChange('requests') },
+                        { id: 'requests', label: 'Requests', countKey: 'tickets:mine', group: 'work' as const, icon: Ticket, active: activeTab === 'requests', onSelect: () => handleTabChange('requests') },
                     ] : []),
                     { id: 'checklist', label: 'Checklists', group: 'ops', icon: ClipboardCheck, active: activeTab === 'checklist', onSelect: () => handleTabChange('checklist') },
                     { id: 'guest_experience', label: 'Client Support', group: 'work', icon: Smartphone, active: activeTab === 'guest_experience', onSelect: () => handleTabChange('guest_experience') },
-                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }: { rail: boolean; onNavigate: () => void; count: number }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
                     { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
-                    { id: 'grievance', label: 'My Grievances', group: 'people', icon: ShieldCheck, active: activeTab === 'grievance', onSelect: () => handleTabChange('grievance') },
+                    { id: 'grievance', label: 'My Grievances', countKey: 'hr:reply', group: 'people', icon: ShieldCheck, active: activeTab === 'grievance', onSelect: () => handleTabChange('grievance') },
                 ]}
                 accountItems={[
                     { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
@@ -216,11 +216,11 @@ const SoftServiceManagerDashboard: React.FC<SoftServiceManagerDashboardProps> = 
             )}
 
             {/* Main Content */}
-            <main className={`flex-1 min-w-0 flex flex-col bg-background relative min-h-screen overflow-x-hidden transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main data-shell-content className={`flex-1 min-w-0 flex flex-col bg-background relative min-h-screen overflow-x-hidden ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
-                    title={TAB_LABELS[activeTab] ?? 'Service Hub'}
+                    title={dashboardContent !== undefined ? dashboardTitle : (TAB_LABELS[activeTab] ?? 'Service Hub')}
                     subtitle={property?.name || 'Property Dashboard'}
                     onOpenMenu={() => setSidebarOpen(true)}
                     showPendingBell

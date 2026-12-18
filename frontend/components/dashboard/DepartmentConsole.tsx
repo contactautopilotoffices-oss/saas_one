@@ -168,7 +168,8 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
 
     // IT only (owner 2026-10-28): the Super Admin console's property pill (OrgAdminDashboard renderPropertySelector),
     // shown in the header on every tab. Design has no property dropdown.
-    const propertySelector = department === 'it' && properties.length > 0 && (
+    // Owner 2026-12-17: one property means nothing to switch to, so no switcher.
+    const propertySelector = department === 'it' && properties.length > 1 && (
         <div className="relative">
             <button type="button" onClick={() => setSelectorOpen(o => !o)} aria-haspopup="listbox" aria-expanded={selectorOpen}
                 className="group flex min-w-[200px] items-center gap-3 rounded-xl border border-border bg-surface-elevated px-4 py-2.5 transition-all hover:border-primary">
@@ -239,7 +240,7 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
                     // Owner 2026-11-21: shown only to the people HR Configs picks
                     { id: 'hiring-requests', label: 'Hiring requests', group: 'people' as const, icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
                     // Draws both Petty Cash and Reimbursements, and hides itself for anyone without petty cash access
-                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }: { rail: boolean; onNavigate: () => void; count: number }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
                 ]}
                 accountItems={[
                     { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => openItem('settings') },
@@ -268,7 +269,7 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
             )}
 
             {/* Main */}
-            <main className={`w-full min-w-0 flex-1 bg-white transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main data-shell-content className={`w-full min-w-0 flex-1 bg-white ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
                     title={tabLabel}

@@ -12,7 +12,7 @@ import {
     ArrowUpRight, Scan, Truck, RefreshCw, Box, Clock,
     AlertCircle, ExternalLink, Trash2, Camera, Link2, Shield, User, Loader2, FileText, MessageSquarePlus, FileSpreadsheet, FileUp, Eye, FileCheck2, Target
 } from 'lucide-react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import AppSidebar, { type ShellNavItem } from '@/frontend/components/layout/shell/AppSidebar';
 import AppHeader from '@/frontend/components/layout/shell/AppHeader';
@@ -50,6 +50,8 @@ import { spacesForMemberships } from '@/task-manager/meetings/visibility';
 const SitePricingAdminTab = dynamic(() => import('../procurement/SitePricingAdminTab'), { loading: TabLoading });
 // Owner 2026-11-04: the Procurement team's own Meeting Assistant (not the Ira meeting room, which has its own page)
 const MeetingsTab = dynamic(() => import('../task-manager/meetings/MeetingsTab'), { loading: TabLoading });
+// Meetings (Ira) inside the console (owner 2026-12-17: no app reload when moving between modules).
+const MeetingsHome = dynamic(() => import('@/frontend/components/meetings/MeetingsHome'), { loading: TabLoading });
 
 // --- Types ---
 interface MaterialRequest {
@@ -84,7 +86,7 @@ interface MaterialRequest {
     };
 }
 
-type Tab = 'overview' | 'vendor-discovery' | 'tasks' | 'payment-tracker' | 'invoice-control' | 'bounty' | 'requests' | 'vendor_tickets' | 'meeting-assistant' | 'monthly-requisitions' | 'monthly-feedback' | 'site-budgets' | 'site-pricing' | 'requisition-vendors' | 'history' | 'manage-items' | 'stock-settings' | 'po-generator' | 'settings' | 'profile' | 'grievance';
+type Tab = 'overview' | 'meetings' | 'vendor-discovery' | 'tasks' | 'payment-tracker' | 'invoice-control' | 'bounty' | 'requests' | 'vendor_tickets' | 'meeting-assistant' | 'monthly-requisitions' | 'monthly-feedback' | 'site-budgets' | 'site-pricing' | 'requisition-vendors' | 'history' | 'manage-items' | 'stock-settings' | 'po-generator' | 'settings' | 'profile' | 'grievance';
 
 // Shared by the Active Orders status pills and their counts so both read a request the same way.
 const matchesStatusTab = (r: { status?: string }, filter: string) => {
@@ -104,7 +106,6 @@ export default function ProcurementDashboard() {
     const { membership } = useAuth();
     const supabase = createClient();
     const searchParams = useSearchParams();
-    const router = useRouter();
     // Owner 2026-11-04: admins can also open this dashboard, but the Meeting Assistant here is for the same roles the server accepts for the 'procurement' space
     const canUseMeetingAssistant = useMemo(() => spacesForMemberships(
         (membership?.all_org_memberships ?? []).map(m => m.role),
@@ -119,7 +120,7 @@ export default function ProcurementDashboard() {
     const [dashboardTab, setActiveTabState] = useState<Tab>(() => {
         const tabParam = searchParams?.get('tab') as string | null;
         if (tabParam === 'urgency-tracker' || tabParam === 'task-sheet') return 'payment-tracker';
-        const linkableTabs = ['overview', 'vendor-discovery', 'tasks', 'payment-tracker', 'invoice-control', 'bounty', 'requests', 'vendor_tickets', 'monthly-requisitions', 'monthly-feedback', 'history', 'manage-items', 'stock-settings', 'po-generator', 'settings', 'profile', 'grievance', 'site-pricing', 'meeting-assistant'];
+        const linkableTabs = ['overview', 'meetings', 'vendor-discovery', 'tasks', 'payment-tracker', 'invoice-control', 'bounty', 'requests', 'vendor_tickets', 'monthly-requisitions', 'monthly-feedback', 'history', 'manage-items', 'stock-settings', 'po-generator', 'settings', 'profile', 'grievance', 'site-pricing', 'meeting-assistant'];
         if (tabParam && linkableTabs.includes(tabParam)) return tabParam as Tab;
         return 'overview';
     });
@@ -147,7 +148,7 @@ export default function ProcurementDashboard() {
 
     useEffect(() => {
         const tabParam = searchParams?.get('tab') as string | null;
-        const linkableTabs = ['overview', 'vendor-discovery', 'tasks', 'payment-tracker', 'invoice-control', 'bounty', 'requests', 'vendor_tickets', 'monthly-requisitions', 'monthly-feedback', 'site-budgets', 'requisition-vendors', 'history', 'manage-items', 'stock-settings', 'po-generator', 'settings', 'profile', 'grievance'];
+        const linkableTabs = ['overview', 'meetings', 'vendor-discovery', 'tasks', 'payment-tracker', 'invoice-control', 'bounty', 'requests', 'vendor_tickets', 'monthly-requisitions', 'monthly-feedback', 'site-budgets', 'requisition-vendors', 'history', 'manage-items', 'stock-settings', 'po-generator', 'settings', 'profile', 'grievance'];
         if (SHOW_LEGACY_PER_PROPERTY_CONTROLS) linkableTabs.push('site-pricing');
         if (canUseMeetingAssistant) linkableTabs.push('meeting-assistant');
         if (tabParam === 'urgency-tracker' || tabParam === 'task-sheet') {
@@ -614,19 +615,17 @@ export default function ProcurementDashboard() {
     const navItems: ShellNavItem[] = [
         tabItem('overview', 'Dashboard', 'home', LayoutDashboard),
         tabItem('tasks', 'Tasks', 'work', ClipboardList),
-        // A page of its own, not a tab: the meeting room needs the whole screen.
-        ...(user?.user_metadata?.organization_id ? [{
-            id: 'meetings', label: 'Meetings (Ira)', group: 'work' as const, icon: Mic,
-            onSelect: () => router.push(`/${user.user_metadata.organization_id}/meetings`),
-        }] : []),
-        ...(canUseMeetingAssistant ? [tabItem('meeting-assistant', 'Meeting Assistant', 'work', Mic)] : []),
+        // Meetings (Ira) opens inside the console; opening one meeting still takes the whole screen (its own page).
+        ...(user?.user_metadata?.organization_id ? [{ ...tabItem('meetings', 'Meetings (Ira)', 'work', Mic), family: 'Meetings' }] : []),
+        ...(canUseMeetingAssistant ? [{ ...tabItem('meeting-assistant', 'Meeting Assistant', 'work', Mic), family: 'Meetings' }] : []),
         tabItem('vendor-discovery', 'Vendor Discovery (Meera)', 'fin', PhoneCall),
         tabItem('payment-tracker', 'Payment Tracker', 'fin', IndianRupee),
-        tabItem('invoice-control', 'Invoice Control', 'fin', FileCheck2),
-        tabItem('bounty', 'AOP Bounty', 'fin', Target),
-        tabItem('requests', 'Active Orders', 'fin', Package, activeOrdersCount),
-        tabItem('vendor_tickets', 'Vendor Requests', 'fin', ShoppingBag, sidebarCounts.vendorTickets),
-        tabItem('monthly-requisitions', 'Monthly Requisitions', 'fin', FileSpreadsheet, sidebarCounts.monthlyRequisitions),
+        { ...tabItem('invoice-control', 'Invoice Control', 'fin', FileCheck2), countKey: 'pa:invoice_control' },
+        { ...tabItem('bounty', 'AOP Bounty', 'fin', Target), countKey: 'pa:aop_bounty' },
+        // Owner 2026-12-17: "Active Orders" is called Material Requests. Pending queues feed the sidebar's "Needs you".
+        { ...tabItem('requests', 'Material Requests', 'fin', Package), count: activeOrdersCount },
+        { ...tabItem('vendor_tickets', 'Vendor Requests', 'fin', ShoppingBag), count: sidebarCounts.vendorTickets },
+        { ...tabItem('monthly-requisitions', 'Monthly Requisitions', 'fin', FileSpreadsheet), count: sidebarCounts.monthlyRequisitions },
         tabItem('site-budgets', 'Property Budgets', 'fin', IndianRupee),
         tabItem('requisition-vendors', 'Requisition Vendors', 'fin', Truck),
         // Per-property rates — superseded by the standard item master (see procurementFeatureFlags)
@@ -640,13 +639,13 @@ export default function ProcurementDashboard() {
             badge: <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-text-secondary">Coming Soon</span>,
         },
         // Petty Cash and Hiring requests draw themselves and decide on their own whether to show
-        { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
-        tabItem('grievance', 'My Grievances', 'people', ShieldCheck),
+        { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
+        { ...tabItem('grievance', 'My Grievances', 'people', ShieldCheck), countKey: 'hr:reply' },
         { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
         tabItem('monthly-feedback', 'Monthly Feedback Reports', 'insights', MessageSquarePlus),
         tabItem('stock-settings', 'Stock Settings', 'admin', Box),
     ];
-    const headerTitle = activeTab === 'requests' ? 'Active Orders' : activeTab.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    const headerTitle = activeTab === 'requests' ? 'Material Requests' : activeTab.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
     const userName: string = user?.user_metadata?.full_name || 'Procurement User';
     const userPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
 
@@ -660,7 +659,7 @@ export default function ProcurementDashboard() {
                 // Owner 2026-11-30: the same three quick-action tiles every console has (same handlers as the header / nav)
                 quickActions={[
                     { id: 'grievance', label: 'Grievance', icon: Plus, title: 'Raise HR Request / Grievance', onSelect: raiseGrievance },
-                    { id: 'orders', label: 'Orders', icon: Package, title: 'Active Orders', onSelect: () => navItems.find(i => i.id === 'requests')?.onSelect?.() },
+                    { id: 'orders', label: 'Requests', icon: Package, title: 'Material Requests', onSelect: () => navItems.find(i => i.id === 'requests')?.onSelect?.() },
                     { id: 'requisitions', label: 'Requisitions', icon: FileSpreadsheet, title: 'Monthly Requisitions', onSelect: () => navItems.find(i => i.id === 'monthly-requisitions')?.onSelect?.() },
                 ]}
                 items={navItems}
@@ -727,7 +726,7 @@ export default function ProcurementDashboard() {
           }}
         />
 
-            <main className={`flex-1 min-w-0 min-h-screen flex flex-col bg-slate-50 overflow-y-auto transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main data-shell-content className={`flex-1 min-w-0 min-h-screen flex flex-col bg-slate-50 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
@@ -845,6 +844,7 @@ export default function ProcurementDashboard() {
                             />
                         )}
                         {activeTab === 'tasks' && <ProcurementTasksTab departmentName="Procurement" />}
+                        {activeTab === 'meetings' && user?.user_metadata?.organization_id && <MeetingsHome orgId={user.user_metadata.organization_id} embedded />}
                         {activeTab === 'payment-tracker' && (
                             <div className="space-y-8">
                                 <FinanceOverview organizationId={userOrgId || user?.user_metadata?.organization_id} />

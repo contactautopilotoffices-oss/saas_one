@@ -4,11 +4,12 @@ import { useParams, usePathname, useSearchParams } from 'next/navigation';
 import { Wallet, Receipt } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { pettyCashCaps } from '@/frontend/lib/pettyCash/roles';
-import { pushDashboardNavigation, pushDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
-import { SHELL_ICON_CLASS, shellItemClass, shellLabelClass } from '@/frontend/components/layout/shell/shellLook';
+import { isSlotConsolePath, pushDashboardNavigation, pushDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
+import { SHELL_ICON_CLASS, shellCountClass, shellItemClass, shellLabelClass } from '@/frontend/components/layout/shell/shellLook';
 
 // shell / rail: drawn as a row of the unified app shell (AppSidebar), owner 2026-11-30.
-export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=false, shell=false, rail=false }: { onNavigate?: () => void; compact?: boolean; fromCrm?: boolean; shell?: boolean; rail?: boolean } = {}) {
+// count: petty cash items waiting on this person (the shell's "needs you" number, owner 2026-12-17).
+export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=false, shell=false, rail=false, count=0 }: { onNavigate?: () => void; compact?: boolean; fromCrm?: boolean; shell?: boolean; rail?: boolean; count?: number } = {}) {
     const pathname = usePathname();
     const params = useParams();
     const searchParams = useSearchParams();
@@ -18,7 +19,11 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
     if (!org || !pettyCashCaps(membership, org).canSee) return null;
 
     const isDashboard = !!pathname && (pathname.includes('/dashboard') || pathname === '/dashboard');
-    const isTabActive = isDashboard && searchParams?.get('tab') === 'petty-cash';
+    // Property consoles (/property/<id>/staff, /mst, …), Master Admin and Procurement show Petty Cash and Reimbursements
+    // in place (PropertyFinanceSlot), so the link only changes ?tab= instead of leaving for /<org>/petty-cash and
+    // rebuilding the whole console.
+    const inPropertyConsole = isSlotConsolePath(pathname);
+    const isTabActive = (isDashboard || inPropertyConsole) && searchParams?.get('tab') === 'petty-cash';
     const isPathActive = !!pathname && /\/petty-cash(\/|$)/.test(pathname);
     const active = isPathActive || isTabActive;
 
@@ -29,6 +34,12 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
 
     const handleClick = (e: React.MouseEvent) => {
         onNavigate?.();
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if (inPropertyConsole) {
+            e.preventDefault();
+            pushDashboardTab('petty-cash');
+            return;
+        }
         if (isDashboard && typeof window !== 'undefined') {
             e.preventDefault();
             const search = new URLSearchParams(window.location.search);
@@ -42,7 +53,7 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
     const reimbHref = `/${org}/reimbursements${inCrm ? '?from=crm' : ''}`;
     // Only /dashboard and /<org>/dashboard swap the screen in place (app/(dashboard)/layout.tsx wraps them in PettyCashShell).
     // Consoles under /property/<id>/… have no such layout, so there the link opens /<org>/reimbursements instead.
-    const reimbursementsTab = !!pathname && /^\/(?:[^/]+\/)?dashboard$/.test(pathname) && !pathname.startsWith('/property/') && !inCrm;
+    const reimbursementsTab = !!pathname && !inCrm && (inPropertyConsole || (/^\/(?:[^/]+\/)?dashboard$/.test(pathname) && !pathname.startsWith('/property/')));
     const reimbActive = !!pathname && (/\/reimbursements(\/|$)/.test(pathname) ||
         (reimbursementsTab && searchParams?.get('tab') === 'reimbursements'));
 
@@ -57,6 +68,7 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
             >
                 <Wallet className={shell ? SHELL_ICON_CLASS : 'w-4 h-4 shrink-0'} />
                 <span className={shell ? shellLabelClass(rail) : undefined}>Petty Cash</span>
+                {count > 0 && <span className={`${shellCountClass(active)} ${rail ? 'lg:hidden' : ''}`}>{count}</span>}
             </Link>
             <Link
                 onClick={event => {

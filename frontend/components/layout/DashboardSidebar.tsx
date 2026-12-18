@@ -236,6 +236,8 @@ export default function DashboardSidebar({
             active: isNavItemActive(item.href),
             beta: item.beta,
             badge: item.badge === 'resumes' && orgId ? <ResumeReminderBadge orgId={orgId} /> : undefined,
+            // HR requests and grievances assigned to this person show as a pending number (and in "Needs you").
+            countKey: item.href.includes('hr-tickets?tab=tickets') || item.label === 'HR & Grievances' ? 'hr:assigned' : undefined,
             // HR and org super admins see every item of their list; other roles see the ones their capabilities allow.
             wrap: (isHrRole || isOrgSuperAdmin) ? undefined : row => (
                 <CapabilityWrapper key={`${item.label}-${item.href}`} domain={item.domain} action="view">{row}</CapabilityWrapper>
@@ -256,7 +258,7 @@ export default function DashboardSidebar({
 
     // 4. Personal modules for internal roles
     if (!isExternalRole) {
-        add({ id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> });
+        add({ id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> });
         if (orgId && (isOrgSuperAdmin || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(userRole))) {
             const director = ['director', 'org_super_admin'].includes(membership?.org_role || userRole);
             add({ id: 'recruitment', label: 'Recruitment', group: 'people', icon: UserSearch,
@@ -280,6 +282,7 @@ export default function DashboardSidebar({
             add({
                 id: 'grievances',
                 label: isOrgSuperAdmin ? 'HR & Grievances' : 'My Grievances',
+                countKey: isOrgSuperAdmin ? 'hr:assigned' : 'hr:reply',
                 group: 'people',
                 icon: ShieldCheck,
                 href: isOrgSuperAdmin ? `/${orgId}/dashboard?tab=grievance` : `/${orgId}/hr-tickets?tab=tickets`,
@@ -396,7 +399,7 @@ export default function DashboardSidebar({
                 quickActions={quickActions}
                 items={items}
                 // Owner 2026-12-01: the HR logins' first section carries the same name as the console ("HR" / "HR Head")
-                sectionLabels={isHrRole ? { core: caption } : undefined}
+                sectionLabels={isHrRole ? { first: caption } : undefined}
                 accountItems={accountItems}
                 user={{
                     name: user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'User',
