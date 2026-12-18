@@ -313,7 +313,7 @@ async function sendOne(client: SupabaseClient, orgId: string, c: CampaignRow, se
     // The Email tab shows it with the rest of the mailbox's mail.
     const { error: mailError } = await client.from("recruitment_mail_messages").insert({
       organization_id: orgId, connection_id: c.mail_connection_id, candidate_id: row.candidate_id, message_id: sent.messageId, thread_id: sent.threadId ?? sent.messageId,
-      direction: "outgoing", status: "sent", sender: sent.from, recipient: emailKey, subject: subject.text.slice(0, 250), body: body.text, body_loaded: true,
+      direction: "outgoing", status: "sent", sender: sent.from, recipient: emailKey, subject: subject.text.slice(0, 250), body: sent.messageId ? '' : body.text,
       created_by: c.created_by, received_at: now.toISOString(), attempted_at: now.toISOString(),
     });
     if (mailError) console.error("[candidates] outreach email: not copied to the Email tab", mailError);

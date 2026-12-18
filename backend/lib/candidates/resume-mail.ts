@@ -21,11 +21,11 @@ export interface ResumeMailConnection {
 export interface Connection extends ResumeMailConnection {
   organization_id: string; refresh_token_enc: string | null; dc: string;
   connected_by: string | null; connected_email: string | null;
-  oauth_client_id?: string | null; can_send?: boolean; email_scan_start?: number; email_auto_sync?: boolean; email_last_synced_at?: string | null;
+  oauth_client_id?: string | null; can_send?: boolean; email_scan_start?: number; email_auto_sync?: boolean; email_last_synced_at?: string | null; email_last_error?: string | null;
 }
 export interface ResumeMailItem {
   id: string; connection_id: string; message_id: string; attachment_id: string; folder_id: string;
-  mailbox: string; sender: string; subject: string; received_at: string;
+  sender: string; subject: string; received_at: string;
   file_name: string; file_size: number; status: 'pending' | 'imported' | 'duplicate' | 'skipped';
   file_id: string | null; last_error: string | null; possibleDuplicate?: boolean;
 }
@@ -184,7 +184,7 @@ async function scan(db: SupabaseClient, c: Connection, mail: Mail) {
     for (const a of attachments) {
       if (!RESUME_TYPES[fileExtension(a.attachmentName)] || a.attachmentName.length > 255 || a.attachmentSize > MAX_RESUME_BYTES) continue;
       const result = await db.from(MAIL_ITEMS).insert({ organization_id: c.organization_id, connection_id: c.id,
-        message_id: m.messageId, attachment_id: a.attachmentId, folder_id: c.folder_id, mailbox: c.address,
+        message_id: m.messageId, attachment_id: a.attachmentId, folder_id: c.folder_id,
         sender: m.fromAddress.slice(0, 500), subject: m.subject.slice(0, 1000), received_at: m.sentAt,
         file_name: a.attachmentName, file_size: Math.max(0, a.attachmentSize),
       });
@@ -213,8 +213,9 @@ async function recordError(db: SupabaseClient, c: Connection, error: unknown) {
   mailDb(result.error);
 }
 const Import = z.object({ ids: z.array(z.string().uuid()).min(1).max(10), sourcedRole: z.string().trim().max(200).optional(), skip: z.boolean().optional() });
-async function importItems(db: SupabaseClient, c: Connection, user: { id: string; email: string | null }, input: z.infer<typeof Import>, mail: Mail, storage: MailStorage) {
-  ready(c);
+async function importItems(db: SupabaseClient, c: Connection, user: { id: string; email: string | null }, input: z.infer<typeof Import>, mail: Mail, storage: MailStorage, selectedMessage?: string) {
+  if (!selectedMessage) ready(c);
+  else if (!c.active) throw new CandidateActionError(409,'Resume this mailbox before importing.');
   const g = grant(c, db);
   const { data, error } = await db.from(MAIL_ITEMS).select('*').eq('organization_id', c.organization_id).eq('connection_id', c.id).in('id', input.ids);
   mailDb(error);
@@ -224,7 +225,9 @@ async function importItems(db: SupabaseClient, c: Connection, user: { id: string
   const device = await uploaderName(db, user);
   for (const item of rows) {
     if (item.status !== 'pending') continue;
-    if (item.folder_id !== c.folder_id || new Date(item.received_at) < new Date(c.since_date!)) continue;
+    // Only a verified manual selection can bypass the background scanner's folder/date window.
+    if (selectedMessage ? item.message_id !== selectedMessage :
+        (item.folder_id !== c.folder_id || new Date(item.received_at) < new Date(c.since_date!))) continue;
     const attempt = await db.from(MAIL_ITEMS).update({ last_attempt_at: new Date().toISOString() }).eq('id', item.id).eq('organization_id', c.organization_id);
     mailDb(attempt.error);
     try {
@@ -264,10 +267,10 @@ async function importItems(db: SupabaseClient, c: Connection, user: { id: string
   return totals;
 }
 export async function importResumeMail(db: SupabaseClient, orgId: string, id: unknown, user: { id: string; email: string | null }, input: unknown,
-  mail: Mail = ZohoMailService, storage: MailStorage = db.storage.from(RESUME_BUCKET)) {
+  mail: Mail = ZohoMailService, storage: MailStorage = db.storage.from(RESUME_BUCKET), selectedMessage?: string) {
   const parsed = Import.safeParse(input);
   if (!parsed.success) throw new CandidateActionError(400, 'Select 1 to 10 attachments and a designation of up to 200 characters.');
-  return locked(db, orgId, id, c => importItems(db, c, user, parsed.data, mail, storage));
+  return locked(db, orgId, id, c => importItems(db, c, user, parsed.data, mail, storage, selectedMessage));
 }
 export async function dueResumeMail(db: SupabaseClient) {
   const { data, error } = await db.from(MAIL_CONNECTIONS).select('id, organization_id, connected_by')

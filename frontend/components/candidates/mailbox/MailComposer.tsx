@@ -270,7 +270,7 @@ export default function MailComposer({ orgId, start, boxes, boxId, company, onCl
     const r = await api<{ message: RecruitmentEmail }>(ENDPOINT, { json: { orgId, action: 'send', id: saved.id, reviewedAt: saved.updated_at } });
     setBusy('');
     if (!r.ok) { setError(r.error); return; }
-    if (r.data.message.status !== 'sent') { setError(r.data.message.last_error || 'Sending was not confirmed. It is in Sent with its status.'); onSent(r.data.message); return; }
+    if (r.data.message.status !== 'sent') { setError(r.data.message.last_error || 'Sending was not confirmed. Check Sending issues for its status.'); onSent(r.data.message); return; }
     onSent(r.data.message);
   };
   const schedule = async (at: Date) => {

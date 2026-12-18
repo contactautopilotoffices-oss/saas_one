@@ -1,3 +1,4 @@
+import { mailSignal, mailFailure } from './live-mail';
 import { channelEnabled } from "./hrms-notifications";
 import { emailLayout, textHtml } from './workflow-email';
 import { loadRecruitmentConfig } from './requisitions';
@@ -13,14 +14,14 @@ import { connection, grant, locked, MAIL_CONNECTIONS, mailId } from './resume-ma
 import { createRequisition, getRequisition, requisitionAccess } from './requisitions';
 
 const TABLE = 'recruitment_mail_messages';
-const COLUMNS = 'id, connection_id, candidate_id, message_id, thread_id, folder_id, direction, status, sender, recipient, subject, body, body_loaded, reply_to_id, created_by, received_at, attempted_at, last_error, updated_at';
+const COLUMNS = 'id, connection_id, candidate_id, message_id, thread_id, folder_id, direction, status, sender, recipient, subject, body, reply_to_id, created_by, received_at, attempted_at, last_error, updated_at';
 type Mail = Pick<typeof ZohoMailService, 'listFolders' | 'listPage' | 'getMessageContentWithGrant' | 'sendMessageWithGrant'>;
 export interface RecruitmentEmail {
   work?: EmailWork | null;
   has_attachments?: boolean;
   id: string; connection_id: string; candidate_id: string | null; message_id: string | null; thread_id: string | null; folder_id: string | null;
   direction: 'incoming' | 'outgoing'; status: 'received' | 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed' | 'unknown';
-  sender: string; recipient: string; subject: string; body: string; body_loaded: boolean; reply_to_id: string | null;
+  sender: string; recipient: string; subject: string; body: string; body_loaded?: boolean; html?: string; unread?: boolean; flagged?: boolean; warning?: string; reply_to_id: string | null;
   created_by: string | null; received_at: string; attempted_at: string | null; last_error: string | null; updated_at: string;
 }
 export function emailDb(error: { code?: string; message: string } | null) {
@@ -39,24 +40,20 @@ export async function emailConnections(db: SupabaseClient, orgId: string, userId
   const [access, { outreach }] = await Promise.all([requisitionAccess(db, userId, orgId), loadRecruitmentConfig(db, orgId)]);
   return { template: outreach.templates.find(t => t.id === "email_mailbox_message"), company: outreach.companyName, connections: (result.data ?? []).map(({ refresh_token_enc, ...c }) => ({ ...c, connected: Boolean(refresh_token_enc) })), canRaise: access.canRaise, userId };
 }
-async function row(db: SupabaseClient, orgId: string, id: unknown): Promise<RecruitmentEmail> {
+export async function row(db: SupabaseClient, orgId: string, id: unknown): Promise<RecruitmentEmail> {
   const result = await db.from(TABLE).select(COLUMNS).eq('organization_id', orgId).eq('id', mailId(id)).maybeSingle();
   emailDb(result.error);
   if (!result.data) throw new CandidateActionError(404, 'That email is no longer here.');
   return result.data as RecruitmentEmail;
 }
 export async function listEmails(db: SupabaseClient, orgId: string, connectionId: unknown, input: { page?: string | null; pageSize?: string | null; candidateId?: string | null; direction?: string | null; status?: string | null; folder?: string | null; q?: string | null; from?: string | null; to?: string | null; scope?: string | null; state?: string | null; userId?: string }) {
-  const box = await connection(db, orgId, connectionId);
+  await connection(db, orgId, connectionId);
+  if(input.folder)throw new CandidateActionError(400,'Choose a folder in the live mailbox.');
   const page = Number(input.page || 1);
   if (!Number.isInteger(page) || page < 1 || page > 100_000) throw new CandidateActionError(400, 'Choose a valid page.');
   const size = Number(input.pageSize || 30);
   if (![30,50,100].includes(size)) throw new CandidateActionError(400,'Choose 30, 50 or 100 emails per page.');
-  const managed = Boolean((box as unknown as { can_manage?: boolean }).can_manage);
-  const inbox = db.from('recruitment_mail_inbox');
-  let query = (managed
-    ? inbox.select(`${COLUMNS},work,has_attachments`, { count: 'exact' })
-    : inbox.select(`${COLUMNS},work`, { count: 'exact' })
-  ).eq('organization_id', orgId).eq('connection_id', connectionId);
+  let query = db.from('recruitment_mail_inbox').select(`${COLUMNS},work`, {count:'exact'}).eq('organization_id', orgId).eq('connection_id', connectionId);
   if(input.q?.trim()) {
     const q=input.q.trim();if(q.length>200)throw new CandidateActionError(400,'Use a shorter search.');
     const pattern='"%'+q.replace(/[\\%_"]/g,'\\$&')+'%"';
@@ -85,13 +82,8 @@ export async function listEmails(db: SupabaseClient, orgId: string, connectionId
   // Mailbox folders: Drafts are unsent outgoing emails; Sent is every outgoing email that was attempted.
   if (input.status === 'draft' || input.status === 'scheduled') query = query.eq('status', input.status);
   else if (input.status === 'sent') query = query.not('status', 'in', '(draft,scheduled)');
-  else if (input.status) throw new CandidateActionError(400, 'Choose sent, scheduled or draft emails.');
-  // Stage 2: a mailbox with Zoho folder sync shows Archive, Spam and Trash apart, and keeps them out of the Inbox.
-  if (input.folder) {
-    if (!['archive', 'spam', 'trash'].includes(input.folder)) throw new CandidateActionError(400, 'Choose a folder.');
-    if (!managed) return { messages: [] as RecruitmentEmail[], total: 0 };
-    query = query.eq('folder_kind', input.folder);
-  } else if (managed) query = query.or('folder_kind.is.null,folder_kind.not.in.(archive,spam,trash)');
+  else if (input.status && input.status!=='outbox') throw new CandidateActionError(400, 'Choose sent, scheduled or draft emails.');
+  if (input.status==='outbox') query=query.in('status',['sending','failed','unknown']);
   const result = await query.order('received_at', { ascending: false }).order('id').range((page - 1) * size, page * size - 1);
   emailDb(result.error);
   return { messages: (result.data ?? []) as RecruitmentEmail[], total: result.count ?? 0 };
@@ -101,22 +93,24 @@ export async function syncEmails(db: SupabaseClient, orgId: string, id: unknown,
     try {
       if (!c.active || !c.folder_id || !c.since_date) throw new CandidateActionError(409, 'Choose a folder and starting date in mailbox settings.');
       const g = grant(c, db);
-      const folders = await mail.listFolders({ grant: g }, c.address);
-      if (!folders.some(f => f.folderId === c.folder_id)) throw new CandidateActionError(409, 'The selected folder is no longer available. Choose it again.');
-      // Stage 2: with the extra Zoho permission (so after 20261217000001) every email records its folder kind and To/Cc,
-      // and the Sent folder is read as well, so mail sent from Zoho directly shows in Sent here.
       const managed=Boolean((c as unknown as {can_manage?:boolean}).can_manage);
-      const typed=managed?await ZohoMailService.listFoldersWithGrant(g,c.address).catch(()=>[]):[];
-      const kind=(id:string|null)=>{const t=(typed.find(f=>f.folderId===id)?.folderType??'').toLowerCase();return ['inbox','sent','drafts','spam','trash'].includes(t)?t:'other';};
-      const extra=(m:{folderId:string|null;toAddress:string[];ccAddress:string[];hasAttachment:boolean})=>managed?{folder_kind:kind(m.folderId),to_list:m.toAddress,cc_list:m.ccAddress,has_attachments:m.hasAttachment}:{};
+      const typed=managed?await ZohoMailService.listFoldersWithGrant(g,c.address):[];
+      const folders = managed?typed:await mail.listFolders({ grant: g }, c.address);
+      if (!folders.some(f => f.folderId === c.folder_id)) throw new CandidateActionError(409, 'The selected folder is no longer available. Choose it again.');
+      // Retain candidate correspondence from Zoho Sent even when sent outside the app.
+      const extra=(m:{toAddress:string[];ccAddress:string[];subject:string;summary:string;fromAddress:string})=>({
+        body:'', to_list:m.toAddress, cc_list:m.ccAddress, signal:mailSignal(m.subject,htmlToText(m.summary,500),m.fromAddress)
+      });
       let added=0, complete=false, next=1;
-      // shortcut: Zoho offset pages can shift; always read newest mail before continuing the historical pass.
+      // Scan the newest page and catch up after outages without repeating the full mailbox history.
+      const cutoff=c.email_last_synced_at && !c.email_last_error ? Date.parse(c.email_last_synced_at)-300000 : 0;
       for(const offset of [...new Set([1,c.email_scan_start||1])]) {
         const page=await mail.listPage({grant:g},{address:c.address,folderId:c.folder_id,start:offset,limit:30});
         const items=page.items.filter(m=>m.folderId===c.folder_id&&new Date(m.sentAt)>=new Date(c.since_date!)&&z.string().email().safeParse(m.fromAddress).success&&!c.addresses.some(a=>a.toLowerCase()===m.fromAddress.toLowerCase()))
-          .map(m=>({message_id:m.messageId,thread_id:m.threadId,folder_id:m.folderId,sender:m.fromAddress,recipient:c.address,subject:m.subject.slice(0,500),body:htmlToText(m.summary,2000),received_at:m.sentAt,...extra(m)}));
+          .map(m=>({message_id:m.messageId,thread_id:m.threadId,folder_id:m.folderId,sender:m.fromAddress,recipient:c.address,subject:m.subject.slice(0,500),received_at:m.sentAt,...extra(m)}));
         const saved=await db.rpc('recruitment_ingest_mail',{p_org:orgId,p_connection:c.id,p_items:items});emailDb(saved.error);added+=Number(saved.data)||0;
         complete=page.fetched<30||page.items.some(m=>new Date(m.sentAt)<new Date(c.since_date!));
+        if(offset===1 && (c.email_scan_start||1)===1 && cutoff && page.items.some(m=>Date.parse(m.sentAt)<=cutoff))complete=true;
         next=complete?1:offset+page.fetched;
       }
       const sentFolder=typed.find(f=>f.folderType.toLowerCase()==='sent');
@@ -124,7 +118,7 @@ export async function syncEmails(db: SupabaseClient, orgId: string, id: unknown,
         const page=await mail.listPage({grant:g},{address:c.address,folderId:sentFolder.folderId,start:1,limit:30});
         const own=new Set([c.address,...c.addresses].map(a=>a.toLowerCase()));
         const items=page.items.filter(m=>new Date(m.sentAt)>=new Date(c.since_date!)&&own.has(m.fromAddress.toLowerCase())&&m.toAddress.length)
-          .map(m=>({direction:'outgoing',message_id:m.messageId,thread_id:m.threadId,folder_id:m.folderId,sender:m.fromAddress,recipient:m.toAddress.join(', ').slice(0,5000),subject:m.subject.slice(0,500),body:htmlToText(m.summary,2000),received_at:m.sentAt,...extra(m),folder_kind:'sent'}));
+          .map(m=>({direction:'outgoing',message_id:m.messageId,thread_id:m.threadId,folder_id:m.folderId,sender:m.fromAddress,recipient:m.toAddress.join(', ').slice(0,5000),subject:m.subject.slice(0,500),received_at:m.sentAt,...extra(m),signal:'other'}));
         if(items.length){
           const out=await db.rpc('recruitment_ingest_mail',{p_org:orgId,p_connection:c.id,p_items:items});emailDb(out.error);
           // Mail sent from Zoho is often not recruitment: it shows in Sent but does not take a place in the AI queue.
@@ -140,16 +134,32 @@ export async function syncEmails(db: SupabaseClient, orgId: string, id: unknown,
     }
   });
 }
-export async function readEmail(db: SupabaseClient, orgId: string, id: unknown, mail: Mail = ZohoMailService) {
+export async function readEmail(db: SupabaseClient, orgId: string, id: unknown, mail: Mail = ZohoMailService, interactive=false) {
   const m = await row(db, orgId, id);
-  if (!m.body_loaded && m.direction === 'incoming') {
+  if (!m.sender && !m.subject) throw new CandidateActionError(404,'This email has been removed.');
+  if (m.message_id && ['received','sent'].includes(m.status) && (interactive || !m.body)) {
     const c = await connection(db, orgId, m.connection_id);
-    if (!c.active) throw new CandidateActionError(409, 'Resume the mail connection before reading new content.');
-    const body = await mail.getMessageContentWithGrant(m.message_id!, m.folder_id, grant(c, db), c.address);
-    const updated = await db.from(TABLE).update({ body: structuredEmailText(body.content), body_loaded: true, updated_at: new Date().toISOString() })
-      .eq('organization_id', orgId).eq('id', m.id).select(COLUMNS).single();
-    emailDb(updated.error);
-    Object.assign(m, updated.data);
+    try {
+      if (!c.active) throw new CandidateActionError(409, 'Resume this mailbox to read new content.');
+      const g=grant(c,db);
+      const missingFolder=!m.folder_id;
+      if(!m.folder_id && m.direction==='outgoing') {
+        const sent=(await mail.listFolders({grant:g},c.address)).find(f=>/^sent( mail)?$/i.test(f.folderName));
+        if(sent) m.folder_id=sent.folderId;
+      }
+      const body = await mail.getMessageContentWithGrant(m.message_id, m.folder_id, g, c.address);
+      if(missingFolder && m.direction==='outgoing' && m.folder_id) {
+        const repaired=await db.from(TABLE).update({folder_id:m.folder_id}).eq('organization_id',orgId).eq('id',m.id).is('folder_id',null);
+        if(repaired.error) mailFailure('sent-folder');
+      }
+      m.body = structuredEmailText(body.content);
+      m.body_loaded = true;
+      if(interactive && /<[a-z][^>]*>/i.test(body.content)) m.html=body.content;
+    } catch(error) {
+      if(!interactive || !m.body) throw error;
+      mailFailure('content');
+      m.warning='Zoho is unavailable. Showing the saved text, which may be incomplete.';
+    }
   }
   const related = await db.from(TABLE).select(COLUMNS).eq('organization_id', orgId).eq('connection_id', m.connection_id)
     .eq('thread_id', m.thread_id || m.message_id || m.id).order('received_at').limit(100);
@@ -225,7 +235,7 @@ export async function saveEmailDraft(db: SupabaseClient, orgId: string, userId: 
     const existing = await db.from(TABLE).select(COLUMNS).eq('organization_id', orgId).eq('id', d.id).maybeSingle();
     emailDb(existing.error);
     if (existing.data && (existing.data.status !== 'draft' || existing.data.created_by !== userId || existing.data.connection_id !== c.id)) throw new CandidateActionError(409, 'This draft cannot be edited. Refresh the email list.');
-    const values = { candidate_id: candidateId, sender: c.address, recipient, subject: d.subject, body: d.body, body_loaded: true,
+    const values = { candidate_id: candidateId, sender: c.address, recipient, subject: d.subject, body: d.body,
       reply_to_id: d.replyToId ?? null, thread_id: threadId, updated_at: new Date().toISOString() };
     const saved = existing.data
       ? await db.from(TABLE).update(values).eq('organization_id', orgId).eq('id', d.id).eq('status', 'draft').select(COLUMNS).single()
@@ -324,7 +334,7 @@ export async function sendEmail(db: SupabaseClient, orgId: string, userId: strin
       const result = await db.from(TABLE).update({ status: rejected ? 'failed' : 'unknown', last_error: rejected ? 'Zoho refused the email. Check the address and sending permissions.' : 'Sending was not confirmed. Check Sent in Zoho before retrying.', updated_at: new Date().toISOString() }).eq('organization_id', orgId).eq('id', m.id).select(COLUMNS).single();
       emailDb(result.error); return { message: result.data as RecruitmentEmail };
     }
-    const saved = await db.from(TABLE).update({ status: 'sent', message_id: sent.messageId, thread_id: sent.threadId || m.thread_id || sent.messageId,
+    const saved = await db.from(TABLE).update({ status: 'sent', ...(sent.messageId ? {body:'',body_html:null}:{}), message_id: sent.messageId, thread_id: sent.threadId || m.thread_id || sent.messageId,
       last_error: null, received_at: now, updated_at: new Date().toISOString() }).eq('organization_id', orgId).eq('id', m.id).select(COLUMNS).single();
     // A storage failure leaves "sending"; a repeated Send must never repeat the external POST.
     emailDb(saved.error);

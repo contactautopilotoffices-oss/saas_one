@@ -26,9 +26,9 @@ async function withMailbox(checkMailbox) {
         window.requests = [];
         const box = { id: 'box', address: 'hr@example.com', connected: true, active: true, can_send: true, folder_id: '123', folder_name: 'Recruitment', email_scan_start: 1 };
         const candidate = { id: 'record', candidateId: 'candidate', fullName: 'Asha', email: 'asha@example.com', phone: '9876543210' };
-        let draft = null; let synced = false; let requestCreated = false; let profiles=[];
+        let draft = null; let synced = true; let requestCreated = false; let profiles=[];
         const work={id:'work',version:1,state:'open',starred:false,unread:true,priority:'important',ai_status:'done',ai_summary:'A hiring request needs HR review.',ai_reason:'The email requests supervisors.',ai_evidence:'Please recruit two supervisors.',owner_id:'user',owner_name:'HR User'};
-        const incoming = { work, has_attachments: true, id: 'incoming', connection_id: 'box', direction: 'incoming', status: 'received', sender: 'manager@example.com', recipient: 'hr@example.com', subject: 'Need two supervisors', body: 'Please recruit two supervisors.\n<script>window.untrusted=true</script>', body_loaded: true, received_at: '2026-11-22T06:00:00Z' };
+        const incoming = { work, message_id:'777', html:'<table><tr><td><a style="background:teal" href="https://example.test/scorecard">Open scorecard</a><script>window.untrusted=true</script><img src="https://example.test/pixel" onerror="alert(1)"></td></tr></table>', has_attachments: true, id: 'incoming', connection_id: 'box', direction: 'incoming', status: 'received', sender: 'manager@example.com', recipient: 'hr@example.com', subject: 'Need two supervisors', body: 'Please recruit two supervisors.\n<script>window.untrusted=true</script>', body_loaded: true, received_at: '2026-11-22T06:00:00Z' };
         window.fetch = async (input, init = {}) => {
           const url = new URL(String(input), location.origin); const body = init.body ? JSON.parse(init.body) : null;
           window.requests.push({ path: url.pathname, body });
@@ -37,6 +37,7 @@ async function withMailbox(checkMailbox) {
             if (body.action === 'draft') {
               draft = { id: body.id, created_by: 'user', html: body.html, connection_id: 'box', candidate_id: body.candidateId ?? null, reply_to_id: body.replyToId ?? null, direction: 'outgoing', status: 'draft', sender: box.address, recipient: body.replyToId ? incoming.sender : candidate.email, subject: body.subject, body: body.body, received_at: '2026-11-22T06:00:00Z', updated_at: '2026-11-22T06:00:00.000Z' }; data = { message: draft };
             } else if (body.action === 'send') { draft.status = 'sent'; data = { message: draft }; }
+            else if (body.action === 'import-batch') data={imported:1,duplicates:0,failed:0};
             else if (body.action === 'sync') { synced = true; data = { complete: true, added: 1 }; }
             else if (body.action === 'write-email') {
               if (body.instruction === 'Stop this') await new Promise(done => setTimeout(done, 600));
@@ -80,9 +81,15 @@ test('mailbox navigation, thread selection and attachments on desktop and phone'
     await button('Star selected').click();
     await button('Unstar Need two supervisors').waitFor();
     assert.equal(await page.evaluate(() => window.requests.filter(r => r.body?.starred === true).length), 1);
+    await list.getByRole('checkbox').first().check();
+    await button('Import CVs').click();
+    await page.waitForFunction(()=>window.requests.some(r=>r.body?.action==='import-batch'&&r.body.ids[0]==='incoming'));
     if (width > 1000) await button('Split reading pane').click();
     await list.getByText('Need two supervisors', { exact: true }).click();
     await page.getByRole('link', { name: 'Download resume.pdf' }).waitFor();
+    const frame=page.frameLocator('iframe[title="Formatted email"]');
+    assert.equal(await frame.getByText('Open scorecard').getAttribute('href'),'https://example.test/scorecard');
+    assert.equal(await frame.locator('script,img[src],img[onerror]').count(),0);
     assert.equal(await list.isVisible(), width > 1000);
     assert.equal(await page.evaluate(() => window.untrusted), undefined);
     await button('Back to the list').click();
@@ -121,6 +128,10 @@ test('mailbox navigation, thread selection and attachments on desktop and phone'
     await editor.locator('b,strong').waitFor();
     assert.equal(await editor.locator('b,strong').innerText(), 'Please confirm your availability.');
     assert.equal(await page.evaluate(() => window.requests.some(r => r.body?.action === 'send')), false);
+    await button('Send').click();
+    await composer.waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>window.requests.filter(r=>r.body?.action==='send').length),1);
+
   });
 });
 

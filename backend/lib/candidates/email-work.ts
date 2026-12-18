@@ -1,9 +1,10 @@
+import { mailSignal, mailFailure } from './live-mail';
 import { assignedRecruiters } from "./assigned-recruiters";
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { jobCaller, type JsonCaller } from './models';
-import { emailDb, readEmail } from './email';
+import { emailDb, readEmail, row } from './email';
 import { CandidateActionError, getRecord, personColumns, recordColumns, refreshSearchText, validateInput } from './records';
 import { CandidateIdentityReview } from './identity';
 import { connection, grant, importResumeMail, MAIL_ITEMS, mailId } from './resume-mail';
@@ -63,7 +64,7 @@ export async function updateMailWork(db:SupabaseClient,orgId:string,input:unknow
   if(!r.data?.length)throw new CandidateActionError(409,'This conversation changed. Open it again.');
   return {ok:true};
 }
-export async function analyseMail(db:SupabaseClient,orgId:string,id:unknown,caller:JsonCaller=jobCaller('candidate_mail_triage')) {
+export async function analyseMail(db:SupabaseClient,orgId:string,id:unknown,caller:JsonCaller=jobCaller('candidate_mail_triage'),manual=false) {
   const {message}=await readEmail(db,orgId,id);
   const task=await db.from('recruitment_mail_tasks').select('*').eq('organization_id',orgId).eq('latest_message_id',message.id).maybeSingle();emailDb(task.error);
   if(!task.data)return {ok:true};
@@ -78,7 +79,7 @@ export async function analyseMail(db:SupabaseClient,orgId:string,id:unknown,call
       }
     }
   }
-  if(t.ai_status==='done'||(t.ai_status==='working'&&Date.parse(t.ai_started_at)>Date.now()-120_000))return {ok:true};
+  if((!manual&&t.ai_status==='done')||(t.ai_status==='working'&&Date.parse(t.ai_started_at)>Date.now()-120_000))return {ok:true};
   const claimed=await db.from('recruitment_mail_tasks').update({ai_status:'working',ai_started_at:new Date().toISOString()}).eq('organization_id',orgId).eq('id',t.id).eq('version',t.version).eq('ai_status',t.ai_status).select('id');emailDb(claimed.error);
   if(!claimed.data?.length)return {ok:true};
   const source=`Date: ${new Date().toISOString()}\nFrom: ${message.sender}\nDirection: ${message.direction}\nSubject: ${message.subject}\n\n${message.body}`;
@@ -151,7 +152,7 @@ export async function saveResumeProfileDraft(db:SupabaseClient,orgId:string,file
   const items=await db.from(MAIL_ITEMS).select('*').eq('organization_id',orgId).eq('file_id',fileId);emailDb(items.error);
   for(const item of items.data??[]) {
     const c=await connection(db,orgId,item.connection_id);
-    const ingested=await db.rpc('recruitment_ingest_mail',{p_org:orgId,p_connection:c.id,p_items:[{message_id:item.message_id,folder_id:item.folder_id,thread_id:null,sender:item.sender,recipient:c.address,subject:item.subject,body:'',received_at:item.received_at}]});emailDb(ingested.error);
+    const ingested=await db.rpc('recruitment_ingest_mail',{p_org:orgId,p_connection:c.id,p_items:[{reference:true,message_id:item.message_id,folder_id:item.folder_id,thread_id:null,sender:item.sender,recipient:c.address,subject:item.subject,body:'',received_at:item.received_at}]});emailDb(ingested.error);
     const m=await db.from('recruitment_mail_messages').select('id').eq('organization_id',orgId).eq('connection_id',c.id).eq('message_id',item.message_id).single();emailDb(m.error);
     await saveProfile(db,orgId,m.data!.id,`file:${fileId}`,{fullName:p.fullName??'',email:f.emails?.[0]??null,phone:f.phones?.[0]??null,currentOrganization:p.currentCompany,currentDesignation:p.currentDesignation,location:p.location,totalExpMonths:p.totalExperienceMonths,industry:p.industry,skills:p.skills,ugQualification:p.education.ug,pgQualification:p.education.pg,ppgQualification:p.education.ppg,institute:p.education.institute,educationType:p.education.educationType,degreeYear:p.education.degreeYear,preferredLocations:p.preferredLocations,remark:p.summary,candidateSource:'Email',customFields:Object.fromEntries((p.additionalFields??[]).filter(x=>(f.resume_text??'').includes(x.evidence)&&x.evidence.includes(x.value)).map(x=>[`Resume: ${x.field}`,x.value]))},`Resume: ${f.file_name}`,model??f.extract_model,fileId);
   }
@@ -171,17 +172,23 @@ export async function publishMailProfile(db:SupabaseClient,orgId:string,userId:s
   await refreshSearchText(db,orgId,[saved.data.candidateId]);
   return {record:await getRecord(db,orgId,saved.data.applicationId)};
 }
-export async function importMailAttachments(db:SupabaseClient,orgId:string,user:{id:string;email:string|null},id:unknown) {
-  const {message}=await readEmail(db,orgId,id),c=await connection(db,orgId,message.connection_id);
+export async function importMailAttachments(db:SupabaseClient,orgId:string,user:{id:string;email:string|null},id:unknown,manual=false) {
+  const message=await row(db,orgId,id),c=await connection(db,orgId,message.connection_id);
+  if(!message.sender||!message.message_id||!message.folder_id||message.direction!=='incoming')throw new CandidateActionError(400,'Choose an incoming email with attachments.');
   const attachments=await ZohoMailService.listAttachmentsWithGrant(message.message_id!,grant(c,db),c.address,message.folder_id??undefined);
   for(const a of attachments) {
     if(!RESUME_TYPES[fileExtension(a.attachmentName)]||a.attachmentSize>MAX_RESUME_BYTES||a.attachmentName.length>255)continue;
-    const saved=await db.from(MAIL_ITEMS).insert({organization_id:orgId,connection_id:c.id,message_id:message.message_id,attachment_id:a.attachmentId,folder_id:message.folder_id,mailbox:c.address,sender:message.sender,subject:message.subject,received_at:message.received_at,file_name:a.attachmentName,file_size:Math.max(0,a.attachmentSize)});
+    const saved=await db.from(MAIL_ITEMS).insert({organization_id:orgId,connection_id:c.id,message_id:message.message_id,attachment_id:a.attachmentId,folder_id:message.folder_id,sender:message.sender,subject:message.subject,received_at:message.received_at,file_name:a.attachmentName,file_size:Math.max(0,a.attachmentSize)});
     if(saved.error?.code!=='23505')emailDb(saved.error);
+    else if(manual){
+      const moved=await db.from(MAIL_ITEMS).update({folder_id:message.folder_id}).eq('organization_id',orgId).eq('connection_id',c.id)
+        .eq('message_id',message.message_id).eq('attachment_id',a.attachmentId).eq('status','pending');
+      emailDb(moved.error);
+    }
   }
   const items=await db.from(MAIL_ITEMS).select('id').eq('organization_id',orgId).eq('connection_id',c.id).eq('message_id',message.message_id).eq('status','pending').limit(10);emailDb(items.error);
   if(!items.data?.length)return {imported:0};
-  return importResumeMail(db,orgId,c.id,user,{ids:items.data.map(x=>x.id)});
+  return importResumeMail(db,orgId,c.id,user,{ids:items.data.map(x=>x.id)},undefined,undefined,manual?message.message_id:undefined);
 }
 export async function processMailTasks(db:SupabaseClient,orgId:string,connectionId:string) {
   const c=await connection(db,orgId,connectionId);
@@ -190,13 +197,25 @@ export async function processMailTasks(db:SupabaseClient,orgId:string,connection
   let tasks=await query('pending');emailDb(tasks.error);
   if(!tasks.data?.length){tasks=await query('failed');emailDb(tasks.error);}
   for(const task of tasks.data??[]) {try{
+    const m=await row(db,orgId,task.latest_message_id);
+    const signal=mailSignal(m.subject,m.body,m.sender);
+    if(!m.sender || m.direction!=='incoming'||signal==='skip'||(signal==='other' && !m.candidate_id && !!m.body)){
+      const skipped=await db.from('recruitment_mail_tasks').update({ai_status:'done'}).eq('organization_id',orgId)
+        .eq('connection_id',connectionId).eq('latest_message_id',m.id).in('ai_status',['pending','failed']);
+      emailDb(skipped.error);continue;
+    }
+    // A clearly identified application can deliver its CV even when the AI service is offline.
+    if(signal==='application' && c.connected_by && m.folder_id){
+      await importMailAttachments(db,orgId,{id:c.connected_by,email:c.connected_email},m.id);
+    }
     await analyseMail(db,orgId,task.latest_message_id);
     const {work}=await mailWorkDetails(db,orgId,task.latest_message_id);
     if(work?.ai_category==='application') {
       await extractMailProfiles(db,orgId,task.latest_message_id);
-      if(c.connected_by)await importMailAttachments(db,orgId,{id:c.connected_by,email:c.connected_email},task.latest_message_id);
+      if(signal!=='application'&&c.connected_by)await importMailAttachments(db,orgId,{id:c.connected_by,email:c.connected_email},task.latest_message_id);
     }
   }catch{
+    mailFailure('automation');
     await db.from('recruitment_mail_tasks').update({ai_status:'failed',ai_error:'Email processing did not finish. Retry analysis or resume import.'}).eq('organization_id',orgId).eq('connection_id',connectionId).eq('latest_message_id',task.latest_message_id);
   }}
 }
