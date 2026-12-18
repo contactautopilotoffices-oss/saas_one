@@ -4,8 +4,8 @@ import React, { memo, useEffect, useRef, useState } from 'react';
 import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, pointerWithin, rectIntersection, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { useReducedMotion } from 'framer-motion';
-import { ChevronDown, ChevronRight, ClipboardCheck, Download, FileText, ListChecks, MoreHorizontal, PanelRightOpen, Plus, Send, UserPlus, X } from 'lucide-react';
-import { boardColumns, CANDIDATE_APPROVAL_STAGES, canManuallyMoveStage, findStage, reasonNeeded, sideStages, stageGroups, unlistedStage, type StageDef } from '@/backend/lib/candidates/stage-list';
+import { ChevronDown, ChevronRight, ClipboardCheck, Download, FileText, ListChecks, MoreHorizontal, PanelRightOpen, Calculator, Search, Send, UserPlus, X } from 'lucide-react';
+import { boardColumns, CANDIDATE_APPROVAL_STAGES, canManuallyMoveStage, connectedMove, findStage, reasonNeeded, sideStages, stageGroups, unlistedStage, type StageDef } from '@/backend/lib/candidates/stage-list';
 import { DEFAULT_OUTREACH, stageNotification, type OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
 import { recordOrigin, type CandidateRecord, type Position, type PositionMember, type Stage, type StageNotification } from '@/backend/lib/candidates/types';
 import ModalPortal from '@/frontend/components/ui/ModalPortal';
@@ -16,14 +16,18 @@ import { downloadCsv, recordsToCsv } from './export-csv';
 import { formatCount, formatDate } from './format';
 import { OutreachDialog } from './OutreachPanel';
 import type { PipelineContext } from './PipelineContext';
+import { PersonalCalculator } from './PersonalCalculator';
+import { ActivityReview, WorkflowControls, useWorkflowBoard } from './PipelineWorkflows';
+import { ruleSummary, stageCell, stepFor, workflowInterviewRounds, workflowStages } from '@/backend/lib/candidates/pipeline-workflow';
 import PositionForm, { type PositionSeed } from './PositionForm';
 import RecordForm from './RecordForm';
 import ScreeningQuestionsDialog from './ScreeningQuestionsDialog';
 import SourcingDialog from './SourcingDialog';
 import { RemarkDialog } from './Remarks';
+import { pendingStepFor, type PendingStep } from './pending-step';
 import { JobApplicationTag } from './ResultCard';
 import { retryStages, StageChip, StageOptions, stagesFailed, TONE_CHIP, TONE_DOT, useRejectionReasons, useStages } from './stage-ui';
-import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD,  EmptyState, INPUT, LABEL, NUM_SM, OVERLAY, ScoreTag, Spinner, Tag, useUi, WELL } from './ui';
+import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, Dialog, EmptyState, INPUT, LABEL, NUM_SM, OVERLAY, ScoreTag, Spinner, Tag, useUi, WELL } from './ui';
 
 /*
  * The pipeline per position (owner 2026-11-15, to the mockup). One position at a time: the numbers a recruiter acts
@@ -42,9 +46,9 @@ const WAITING_DAYS = 2;
 const ZONE_SHOWN = 4;
 const STAGE_MOVE_HINTS: Record<string, string> = {
     approval_granted: 'Approval Granted updates when a reviewer approves the request from Approval & Offer.',
-    salary_pending: 'Salary Discussion Pending updates when the candidate agrees to the proposed salary.',
-    salary_completed: 'The candidate must agree to the salary before HR can complete the discussion.',
-    offer: 'Offer Letter updates when the candidate accepts the LOI.',
+    pending_approval: 'Pending Approval updates when the candidate accepts the LOI.',
+    salary_completed: 'Move the candidate to Salary Discussion Pending first.',
+    offer: 'Offer Letter updates when the department HOD approves the candidate.',
 };
 
 const daysSince = (iso: string) => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
@@ -155,13 +159,14 @@ function CardMenu({ name, canOpen, busy, onOpen, onAssess, onNotify, onRemove }:
  */
 type MemberCardProps = {
     member: PositionMember; stage: StageDef; early: boolean; busy: boolean;
+    activityLabel?: string; onActivity?: () => void;
     onRemove?: (member: PositionMember) => void; onOpen?: (member: PositionMember) => void; onAssess?: (member: PositionMember) => void; onNotify?: () => void;
 };
 
 function MemberCard(props: MemberCardProps) {
     const { member, busy } = props;
     const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: member.id, disabled: busy, attributes: { role: 'listitem', roleDescription: 'draggable candidate' } });
-    const fromMenu = (target: EventTarget) => target instanceof Element && !!target.closest('[aria-haspopup="menu"], [role="menu"]');
+    const fromMenu = (target: EventTarget) => target instanceof Element && !!target.closest('[aria-haspopup="menu"], [role="menu"], [data-activity-review]');
     return (
         <li ref={setNodeRef} {...attributes} aria-label={`Move ${member.record?.fullName ?? 'candidate'}`}
             onMouseDown={e => { if (!fromMenu(e.target)) listeners?.onMouseDown?.(e); }}
@@ -173,7 +178,7 @@ function MemberCard(props: MemberCardProps) {
     );
 }
 
-const MemberCardBody = memo(function MemberCardBody({ member, stage, early, busy, onRemove, onOpen, onAssess, onNotify }: MemberCardProps) {
+const MemberCardBody = memo(function MemberCardBody({ member, stage, early, busy, onRemove, onOpen, onAssess, onNotify, activityLabel, onActivity }: MemberCardProps) {
     const r = member.record;
     const name = r?.fullName ?? 'Record removed';
     const where = r ? [[r.currentDesignation, r.currentOrganization].filter(Boolean).join(' @ '), r.location].filter(Boolean).join(' · ') : '';
@@ -191,6 +196,7 @@ const MemberCardBody = memo(function MemberCardBody({ member, stage, early, busy
                 </div>
             </div>
             {where && <p className="mt-2 truncate text-xs leading-snug text-text-tertiary" title={where}>{where}</p>}
+            {onActivity && <button type="button" data-activity-review onClick={onActivity} className={BTN_GHOST+' mt-1 max-w-full text-left'} aria-label={'Review stage activities for '+name}><ListChecks className="size-4 shrink-0"/>{activityLabel}</button>}
             {member.remark && <p className="mt-1.5 text-[13px] italic leading-snug text-text-secondary">“{member.remark}”</p>}
             <div className="mt-2.5 flex min-w-0 items-center gap-x-2 border-t border-border-subtle pt-2">
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
@@ -214,10 +220,10 @@ const pipelineCollision: CollisionDetection = args => {
     return hits.length ? hits : rectIntersection(args);
 };
 
-function PipelineDropZone({ stage, side = false, children }: { stage: StageDef; side?: boolean; children: React.ReactNode }) {
-    const { setNodeRef, isOver } = useDroppable({ id: stage.key, disabled: stage.hidden || stage.unlisted, data: { stage } });
+function PipelineDropZone({ stage, side = false, allowed, children }: { allowed?: boolean; stage: StageDef; side?: boolean; children: React.ReactNode }) {
+    const { setNodeRef, isOver } = useDroppable({ id: stage.key, disabled: allowed === false || stage.hidden || stage.unlisted, data: { stage } });
     const Element = side ? 'section' : 'div';
-    return <Element ref={setNodeRef} role={side ? undefined : 'group'} aria-label={stage.name}
+    return <Element style={allowed === true ? {outline:'2px solid var(--primary)'} : undefined} ref={setNodeRef} role={side ? undefined : 'group'} aria-label={stage.name}
         className={side ? `rounded-xl border border-dashed border-border bg-surface px-3 py-2.5 transition-shadow ${isOver ? 'ring-2 ring-inset ring-primary' : ''}`
             : `rounded-lg border-[1.5px] border-dashed px-1.5 py-1.5 transition-colors ${isOver ? 'border-primary bg-primary/[.06]' : 'border-transparent'}`}>
         {children}
@@ -237,7 +243,7 @@ function Kpi({ label, value, hint, alert = false }: { label: string; value: Reac
 export default function PipelineView({ orgId, dataVersion, onDataChanged, selectPosition = null, onSearch }: {
     orgId: string; dataVersion: number; onDataChanged: () => void;
     /** A position to show (from the Positions tab); the nonce reopens the same one. */
-    selectPosition?: { positionId: string; nonce: number } | null;
+    selectPosition?: { positionId: string; nonce: number; configure?: boolean } | null;
     /** Opens Search with the position's filters loaded ("+ Add candidates", "search the database for this JD"). */
     onSearch?: (position: Position) => void;
 }) {
@@ -252,12 +258,16 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     const savedMoveVersions = useRef(new Map<string, number>());
     const [busy, setBusy] = useState(false);
     const [pendingMove, setPendingMove] = useState<{ member: PositionMember; stage: StageDef } | null>(null);
+    const [blocked, setBlocked] = useState<{ member: PositionMember; stageName: string; detail: string; step: PendingStep } | null>(null);
     const [moving, setMoving] = useState<PositionMember | null>(null);
     const [outreach, setOutreach] = useState<{ record: CandidateRecord; positionId: string; positionTitle: string; stage: StageDef; remark: string | null; notification: StageNotification } | null>(null);
     // Owner 2026-11-25: the position's own screening questions, drafted by the AI from its JD.
+    const [calculator, setCalculator] = useState(false);
     const [questionsOpen, setQuestionsOpen] = useState(false);
     const [sourcingOpen, setSourcingOpen] = useState(false);
-    const stageList = useStages(orgId);
+    const orgStageList = useStages(orgId);
+    const [configure, setConfigure] = useState(!!selectPosition?.configure);
+    const [review, setReview] = useState<{id:string;position:string;stage:string;workflow:string}|null>(null);
     const rejectionReasons = useRejectionReasons(orgId);
     // Owner 2026-11-17: the panel knows which person of the pipeline it shows and the people it walks through (the
     // stage the card was opened in, or the whole table), so the arrows step through them; `record` is kept for when
@@ -280,7 +290,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
 
     const selectNonce = selectPosition?.nonce ?? 0;
     const [seenSelect, setSeenSelect] = useState(selectNonce);
-    if (selectNonce !== seenSelect) { setSeenSelect(selectNonce); if (selectPosition) setSelectedId(selectPosition.positionId); }
+    if (selectNonce !== seenSelect) { setSeenSelect(selectNonce); setConfigure(!!selectPosition?.configure); if (selectPosition) setSelectedId(selectPosition.positionId); }
 
     // Every position, open ones first: a closed one is still readable here.
     // Owner 2026-11-30: no "mine" scope; every HR login sees every position's pipeline, not only the ones they recruit for.
@@ -302,6 +312,9 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
 
     const position = positions?.find(p => p.id === selectedId) ?? null;
     const positionId = position?.id ?? (positions === null ? selectedId || undefined : undefined);
+    const workflow = useWorkflowBoard(orgId, positionId, nonce, dataVersion);
+    const applied = workflow?.data?.applied;
+    const stageList = applied && orgStageList ? { ...orgStageList, stages: workflowStages(applied.steps, orgStageList.stages) } : orgStageList;
     useEffect(() => {
         if (!positionId) return;
         const ctrl = new AbortController();
@@ -355,8 +368,12 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     const move = async (member: PositionMember, stageKey: Stage, remark: string | null = null) => {
         const stage = findStage(stageList?.stages ?? [], stageKey);
         if (!stage || stage.hidden || stageKey === member.stage || !position || busy) return;
+        if (!connectedMove(stageList?.stages ?? [], member.stage, stageKey)) { notify('Choose a connected stage.', 'info'); return; }
         if (!canManuallyMoveStage(member.stage, stageKey)) {
-            notify(STAGE_MOVE_HINTS[stageKey] ?? `Complete the previous step before moving to ${stage.name}.`, 'info');
+            const hint = STAGE_MOVE_HINTS[stageKey] ?? `Complete the previous step before moving to ${stage.name}.`;
+            const step = pendingStepFor(hint, stageKey);
+            if (step) setBlocked({ member, stageName: stage.name, detail: hint, step });
+            else notify(hint, 'info');
             setMemberAttempt(n => n + 1);
             return;
         }
@@ -368,7 +385,10 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
         setBusy(false);
         setMoving(null);
         if (!res.ok) {
-            notify(res.error, 'error');
+            // Owner 2026-12-17: a step still pending opens a popup that takes HR to it, instead of an error.
+            const step = res.status === 409 ? pendingStepFor(res.error, stageKey) : null;
+            if (step) setBlocked({ member, stageName: stage.name, detail: res.error, step });
+            else notify(res.error, 'error');
             if (res.status === 0 || res.status === 409 || res.status >= 500 || res.noAccess) {
                 setPendingMove(null);
                 setMemberAttempt(n => n + 1);
@@ -446,7 +466,9 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     };
     const card = (m: PositionMember) => {
         const stage = stageOf(m);
-        return <MemberCard key={m.id} member={m} stage={stage} early={isEarly(m)} {...cardProps} onNotify={canNotify(m, stage) ? () => void notifyCandidate(m, stage) : undefined} />;
+        const step = applied && stepFor(applied.steps,m.stage);
+        const activityLabel = step?.activities.length ? ruleSummary(step,workflow?.data?.results[m.id]??{}).text : undefined;
+        return <MemberCard activityLabel={activityLabel} onActivity={activityLabel && applied && positionId ? ()=>setReview({id:m.id,position:positionId,stage:m.stage,workflow:applied.id}) : undefined} key={m.id} member={m} stage={stage} early={isEarly(m)} {...cardProps} onNotify={canNotify(m, stage) ? () => void notifyCandidate(m, stage) : undefined} />;
     };
     const groups = stageGroups(listed);
 
@@ -459,7 +481,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
         if (m?.record) setDetails(d => (d ? { ...d, memberId: m.id, record: m.record as CandidateRecord } : d));
     };
     const pipelineCtx: PipelineContext | null = details && position && shownMember ? {
-        position, member: shownMember, index: at + 1, total: walk.length, scopeLabel: details.scopeLabel,
+        stages: listed, workflowRounds: applied ? workflowInterviewRounds(applied.steps) : undefined, position, member: shownMember, index: at + 1, total: walk.length, scopeLabel: details.scopeLabel,
         onPrev: at > 0 ? () => step(at - 1) : null,
         onNext: at >= 0 && at < walk.length - 1 ? () => step(at + 1) : null,
         onMoved: refresh,
@@ -482,26 +504,39 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                 onClose={() => { if (!busy) setPendingMove(null); }}
                 onSubmit={remark => { if (pendingMove) void move(pendingMove.member, pendingMove.stage.key, remark); }}
             />
+            <Dialog
+                open={!!blocked} onClose={() => setBlocked(null)} size="sm" labelId="pipe-pending-title"
+                title={blocked ? `Heads up: ${blocked.step.title.charAt(0).toLowerCase()}${blocked.step.title.slice(1)}` : ''}
+                description={blocked ? `${blocked.member.record?.fullName ?? 'This candidate'} can't move to ${blocked.stageName} yet.` : undefined}
+                footer={blocked && (
+                    <>
+                        <button type="button" onClick={() => setBlocked(null)} className={BTN_SECONDARY}>Not now</button>
+                        <button type="button" autoFocus className={BTN_PRIMARY} onClick={() => {
+                            const { member: m, step } = blocked;
+                            setBlocked(null);
+                            if (step.go.kind === 'activities' && applied && positionId) { setReview({ id: m.id, position: positionId, stage: m.stage, workflow: applied.id }); return; }
+                            openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name);
+                            if (step.go.kind === 'tab') { const tab = step.go.tab; setShowTab(t => ({ tab, nonce: (t?.nonce ?? 0) + 1 })); }
+                        }}>{blocked.step.go.label}</button>
+                    </>
+                )}
+            >
+                {blocked && <p className="text-sm text-text-primary">{blocked.detail}</p>}
+            </Dialog>
             {outreach && <OutreachDialog orgId={orgId} {...outreach} onClose={() => setOutreach(null)}
                 onSent={() => { setOutreach(null); refresh(); }} />}
 
+            {applied && review?.workflow===applied.id && review.position===positionId && list?.some(m=>m.id===review.id&&m.stage===review.stage) && <ActivityReview key={review.id} ctx={{orgId,positionId:review.position}} template={applied} member={list.find(m=>m.id===review.id)!} results={workflow?.data?.results[review.id]??{}} canEdit={!!workflow?.data?.canEdit && position?.status==='open'} onClose={()=>setReview(null)} onChanged={refresh}/>}
             {/* Position row */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <label htmlFor="pipe-position" className="text-sm text-text-secondary">Position</label>
-                <select id="pipe-position" value={selectedId} onChange={e => { setDragId(null); setSelectedId(e.target.value); }} disabled={busy || !positions?.length} className={`${INPUT} h-11 w-auto min-w-[320px] font-display text-[15px] font-semibold`}>
+            <div className="flex flex-wrap items-end gap-3">
+                <div className="grid min-w-0 flex-1 gap-1 sm:min-w-56"><label htmlFor="pipe-position" className="text-sm text-text-secondary">Position</label>
+                <select id="pipe-position" value={selectedId} onChange={e => { setDragId(null); setSelectedId(e.target.value); }} disabled={busy || !positions?.length} className={`${INPUT} h-11 w-full min-w-0 font-display text-[15px] font-semibold`}>
                     {!positions?.length && <option value="">No positions yet</option>}
                     {positions?.map(p => <option key={p.id} value={p.id}>{p.title}{p.location ? ` · ${p.location}` : ''} · {p.status === 'open' ? `open ${p.daysOpen} d` : 'closed'}</option>)}
-                </select>
-                {position && (
-                    <>
-                        <Tag tone={position.status === 'open' ? 'success' : 'neutral'}>{position.status === 'open' ? 'Open' : 'Closed'}</Tag>
-                        <span className="text-[13px] text-text-secondary">
-                            {position.recruiterName ? `Recruiter: ${position.recruiterName} · ` : ''}{position.jdFileName ? `${position.jdFileName} · ` : ''}
-                            {onSearch && <button type="button" onClick={() => onSearch(position)} className="font-medium text-primary-dark underline underline-offset-2 hover:text-primary">search the database for this JD</button>}
-                        </span>
-                    </>
-                )}
-                <span className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-2">
+                </select></div>
+                {position && orgStageList && <WorkflowControls key={position.id} ctx={{orgId,positionId:position.id}} positionName={position.title} stages={orgStageList.stages} data={workflow?.data} error={workflow?.error} members={list} closed={position.status!=='open'} busy={busy} configure={configure} onConfigured={()=>setConfigure(false)} refresh={refresh}/>}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                     {busy && <Spinner className="h-3.5 w-3.5 text-text-tertiary" />}
                     <div role="group" aria-label="View" className="inline-grid grid-cols-2 gap-x-1 rounded-xl bg-surface-elevated px-1 py-1 ring-1 ring-inset ring-border-subtle">
                         {(['board', 'table'] as const).map(id => (
@@ -509,13 +544,14 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                 className={`h-8 rounded-lg px-3 text-sm font-semibold capitalize transition-colors ${view === id ? 'bg-surface text-text-primary shadow-[var(--w-shadow)]' : 'text-text-secondary hover:text-text-primary'}`}>{id}</button>
                         ))}
                     </div>
+                    {position && onSearch && <button type="button" onClick={() => onSearch(position)} className={BTN_SECONDARY}><Search className="size-4" />Search the database for this JD</button>}
                     {position && <button type="button" onClick={() => setQuestionsOpen(true)} className={BTN_SECONDARY}><ListChecks className="h-4 w-4" />Screening questions</button>}
                     {questionsOpen && position && <ScreeningQuestionsDialog orgId={orgId} positionId={position.id} positionTitle={position.title} onClose={() => setQuestionsOpen(false)} />}
                     {position && <button type="button" onClick={() => setSourcingOpen(true)} className={BTN_SECONDARY}><FileText className="h-4 w-4" />Sourcing and job postings</button>}
                     {sourcingOpen && position && <SourcingDialog key={position.id} orgId={orgId} position={position} onClose={() => setSourcingOpen(false)} onAdded={refresh} />}
-                    <button type="button" onClick={exportMembers} disabled={!list?.length} className={BTN_SECONDARY}><Download className="h-4 w-4" />Export (logged)</button>
-                    {onSearch && position && <button type="button" onClick={() => onSearch(position)} className={BTN_PRIMARY}><Plus className="h-4 w-4" />Add candidates</button>}
-                </span>
+                    <button type="button" onClick={exportMembers} disabled={!list?.length} aria-label="Export pipeline" title="Export pipeline" className={BTN_SECONDARY}><Download className="h-4 w-4" /></button>
+                    <button type="button" aria-label="CTC calculator" title="CTC calculator" onClick={() => setCalculator(true)} className={BTN_SECONDARY}><Calculator className="size-4" /></button>
+                    {calculator && <PersonalCalculator orgId={orgId} onClose={() => setCalculator(false)} />}
             </div>
 
             {positionError && <div className={`${CARD} px-5 py-4`}>
@@ -564,13 +600,15 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                             }}>
                             {/* Owner 2026-11-19: one column per round, scrolling sideways; each status is an area to drop on */}
                             <div className="-mx-1 overflow-x-auto px-1 pb-2" aria-label="Pipeline board (scrolls sideways)">
-                                <div className="flex min-w-min items-start gap-x-3">
+                                <div className={applied?.steps.some(s => s.cell) ? "grid min-w-min items-start gap-3" : "flex min-w-min items-start gap-x-3"}>
                                     {columns.map(column => {
+                                        const index = applied?.steps.findIndex(s => s.name === column.name) ?? -1;
+                                        const cell = applied && index >= 0 && applied.steps.some(s => s.cell) ? stageCell(applied.steps,index) : null;
                                         const active = column.stages.filter(st => st.kind !== 'rejected').reduce((n, st) => n + inStage(st.key).length, 0);
                                         const rejected = column.stages.filter(st => st.kind === 'rejected').reduce((n, st) => n + inStage(st.key).length, 0);
                                         const tone = (column.stages.find(st => st.kind !== 'rejected') ?? column.stages[0])?.tone ?? 'grey';
                                         return (
-                                            <section key={column.name} aria-label={column.name} className={`${WELL} flex w-[280px] shrink-0 flex-col gap-y-2.5 rounded-2xl px-2.5 py-2.5 ring-1 ring-inset ring-border-subtle`}>
+                                            <section key={column.name} style={cell ? {gridColumn: cell.x+1, gridRow: cell.y+1} : undefined} aria-label={column.name} className={`${WELL} flex w-[280px] shrink-0 flex-col gap-y-2.5 rounded-2xl px-2.5 py-2.5 ring-1 ring-inset ring-border-subtle`}>
                                                 {/* Owner 2026-11-25, to the reference board: the round as a pill in its own colour (its first stage's), the count beside it. */}
                                                 <header className="flex items-center gap-x-2 px-1 pb-0.5 pt-1">
                                                     <span title={column.name} className={`inline-flex h-7 min-w-0 items-center gap-x-1.5 rounded-full pl-2 pr-3 font-display text-sm font-semibold ${TONE_CHIP[tone]}`}>
@@ -586,7 +624,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                                     const open = !folds || !!expanded[st.key];
                                                     const shown = folds || expanded[`more:${st.key}`] ? items : items.slice(0, ZONE_SHOWN);
                                                     return (
-                                                        <PipelineDropZone key={st.key} stage={st}>
+                                                        <PipelineDropZone key={st.key} stage={st} allowed={dragging && stageOf(dragging).routeKeys ? connectedMove(listed,dragging.stage,st.key) && canManuallyMoveStage(dragging.stage,st.key) : undefined}>
                                                             {folds ? (
                                                                 <button type="button" onClick={() => items.length && setExpanded(e => ({ ...e, [st.key]: !e[st.key] }))} disabled={!items.length} aria-expanded={open}
                                                                     className="flex w-full items-center gap-x-2 rounded-md px-1 py-0.5 text-left disabled:cursor-default">
@@ -604,7 +642,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                                                 <ul className="mt-2 space-y-2.5">
                                                                     {shown.map(card)}
                                                                     {!items.length && <li className="px-1 pb-1 text-xs text-text-tertiary">
-                                                                        {st.key === 'approval_granted' ? 'Moves here when approved' : st.key === 'salary_pending' ? 'Moves here when the candidate agrees' : 'Drop a card here'}
+                                                                        {st.key === 'approval_granted' ? 'Moves here when approved' : st.key === 'pending_approval' ? 'Moves here when the LOI is accepted' : 'Drop a card here'}
                                                                     </li>}
                                                                     {!folds && items.length > ZONE_SHOWN && (
                                                                         <li>
@@ -672,7 +710,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                                 <td className="max-w-[260px] truncate px-3 py-2 text-text-secondary">{r ? [r.currentDesignation, r.currentOrganization, r.location].filter(Boolean).join(' · ') : ''}</td>
                                                 <td className="px-3 py-2">
                                                     <select aria-label={`Stage of ${r?.fullName ?? 'candidate'}`} value={m.stage} disabled={busy} onChange={e => void move(m, e.target.value)} className="h-8 max-w-[240px] cursor-pointer rounded-lg border border-border bg-surface px-1.5 text-sm font-semibold text-text-primary outline-none focus:border-primary disabled:opacity-60">
-                                                        <StageOptions groups={groups.map(g => ({ ...g, stages: g.stages.filter(s => s.key === m.stage || canManuallyMoveStage(m.stage, s.key)) })).filter(g => g.stages.length)} current={stageOf(m)} />
+                                                        <StageOptions groups={groups.map(g => ({ ...g, stages: g.stages.filter(s => s.key === m.stage || (connectedMove(listed,m.stage,s.key) && canManuallyMoveStage(m.stage, s.key))) })).filter(g => g.stages.length)} current={stageOf(m)} />
                                                     </select>
                                                 </td>
                                                 <td className="px-3 py-2">{m.score ? <ScoreTag score={m.score} /> : <span className="text-text-tertiary">—</span>}</td>

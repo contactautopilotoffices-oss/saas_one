@@ -5,6 +5,7 @@ import { createAdminClient } from '@/frontend/utils/supabase/admin';
 import { resolveClassification, logClassification } from '@/backend/lib/ticketing';
 import { processIntelligentAssignment } from '@/backend/lib/ticketing/assignment';
 import { generateNextTicketNumber } from '@/backend/lib/ticketing/ticketNumberService';
+import { CreateTicketInput, describeTicketInputError } from '@/backend/lib/ticketing/createTicketInput';
 
 // Extract floor number from description
 function extractFloorNumber(description: string): number | null {
@@ -339,7 +340,12 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
 
-        const body = await request.json();
+        // Check the body's shape before using any of it (ids, text lengths, priority values): see createTicketInput.ts.
+        const parsed = CreateTicketInput.safeParse(await request.json().catch(() => null));
+        if (!parsed.success) {
+            return NextResponse.json({ error: 'Invalid ticket: ' + describeTicketInputError(parsed.error) }, { status: 400 });
+        }
+        const body = parsed.data;
         const {
             description,
             property_id,

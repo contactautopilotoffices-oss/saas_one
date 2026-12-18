@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import Loader from '@/frontend/components/ui/Loader';
 import AppZoom from '@/frontend/components/layout/AppZoom';
+import PropertyFinanceSlot from '@/frontend/components/layout/PropertyFinanceSlot';
 import { useMasterAdminCheck } from '@/frontend/hooks/useMasterAdminCheck';
 
 export default function MasterPage() {
@@ -35,5 +36,6 @@ export default function MasterPage() {
 
     if (!user || !isMasterAdmin) return null;
 
-    return <><AppZoom /><MasterAdminDashboard /></>;
+    // Petty Cash, Reimbursements and Hiring requests open in place here (?tab=…), not on /<org>/… routes.
+    return <><AppZoom /><PropertyFinanceSlot><MasterAdminDashboard /></PropertyFinanceSlot></>;
 }

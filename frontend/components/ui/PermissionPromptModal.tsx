@@ -36,6 +36,7 @@ export default function PermissionPromptModal({ isOpen, onClose }: PermissionPro
         try {
             const permission = await Notification.requestPermission();
             setNotifStatus(permission === 'granted' ? 'granted' : 'denied');
+            if (permission === 'granted') document.dispatchEvent(new Event('notification-permission-granted'));
         } catch {
             setNotifStatus('denied');
         }

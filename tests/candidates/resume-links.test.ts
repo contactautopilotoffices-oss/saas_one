@@ -295,7 +295,8 @@ describe("resumes linked to candidates", () => {
   });
 
   it("opening a resume: PDFs go to the viewer, .docx becomes a page, the rest downloads", async () => {
-    const pdf = await resumeOpen(client, store.storage, ORG, files["Asha Resume.pdf"]);
+    await assert.rejects(resumeOpen(client, store.storage, ORG, files["Asha Resume.pdf"], people.Bilal), /no longer here/);
+    const pdf = await resumeOpen(client, store.storage, ORG, files["Asha Resume.pdf"], people.Asha);
     assert.equal(pdf.kind, "redirect");
     assert.match((pdf as { url: string }).url, /^https:\/\/storage\.test\/get\//);
     const doc = await resumeOpen(client, store.storage, ORG, files["old.doc"]);

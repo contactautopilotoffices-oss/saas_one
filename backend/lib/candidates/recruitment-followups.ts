@@ -1,3 +1,4 @@
+import {loadHrRules,permits,logDelivery} from './hr-routing';
 import { channelEnabled } from "./hrms-notifications";
 import { assignedRecruiters } from "./assigned-recruiters";
 import { workflowEmail, type EmailSettings } from './workflow-email';
@@ -90,6 +91,7 @@ async function deliver(
   settings: EmailSettings, notice: Notice, recipientId: string, email: string, now: Date,
 ): Promise<boolean> {
   const event = 'followup_' + notice.key.split('/')[0].replaceAll('-', '_');
+  if(!permits(await loadHrRules(client,orgId),recipientId,event))return false;
   const emailEnabled = !!email && channelEnabled(settings,event,'email');
   const appEnabled = !!deps.notifyInApp && channelEnabled(settings,event,'app');
   if (!emailEnabled && !appEnabled) return false;
@@ -111,13 +113,19 @@ async function deliver(
   const path = notice.memberId ? `/api/recruitment/followups/${orgId}/${notice.memberId}` : `/${orgId}/recruitment?${params}`;
   const href = `${deps.appUrl.replace(/\/$/, "")}${path}`;
   const html = `<p>${esc(notice.subject)}</p><ul>${notice.lines.map(line => `<li>${esc(line)}</li>`).join("")}</ul><p><a href="${esc(href)}">${notice.memberId ? "View candidate summary" : "Open Recruitment"}</a></p>`;
+  const candidate=notice.memberId?(await client.from('candidate_position_members').select('candidate_id').eq('organization_id',orgId).eq('id',notice.memberId).maybeSingle()).data?.candidate_id:null;
+  let channel='email';
   try {
     if (emailEnabled) {
       const mail = workflowEmail(settings, event, notice.subject, html, {url:href,label:'Open recruitment'});
       await deps.sendEmail(email, mail.subject, mail.html);
+      if(candidate)await logDelivery(client,orgId,candidate,channel,email,notice.subject,true);
     }
+    channel='app';
     if (appEnabled) await deps.notifyInApp?.([recipientId],{organizationId:orgId,title:notice.subject,message:notice.lines.join(" · ")});
+    if(candidate&&appEnabled)await logDelivery(client,orgId,candidate,channel,email||recipientId,notice.subject,true);
   } catch (failure) {
+    if(candidate)await logDelivery(client,orgId,candidate,channel,email||recipientId,notice.subject,false);
     const release = await client.from(NOTICES).delete()
       .eq("organization_id", orgId).eq("notice_key", notice.key).eq("recipient_id", recipientId)
       .eq("claimed_at", claimedAt).is("sent_at", null);

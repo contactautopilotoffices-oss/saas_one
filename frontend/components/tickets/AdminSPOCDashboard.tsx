@@ -8,6 +8,7 @@ import { useDataCache } from '@/frontend/context/DataCacheContext';
 import Skeleton from '@/frontend/components/ui/Skeleton';
 import ConfirmModal from '@/frontend/components/ui/ConfirmModal';
 import { Toast } from '@/frontend/components/ui/Toast';
+import RequestsPropertyPicker from './RequestsPropertyPicker';
 
 interface Ticket {
     id: string;
@@ -467,58 +468,22 @@ export default function AdminSPOCDashboard({
 
             {/* ── MOBILE FILTER ROW (hidden on desktop) ── */}
             <div className="flex lg:hidden items-center gap-2 px-3 pt-3 pb-2">
-                {/* Property selector pill */}
-                <div className="flex-1 relative min-w-0">
-                    <button
-                        onClick={() => properties.length > 0 && onPropertyChange && setShowPropDropdown(!showPropDropdown)}
-                        className="w-full flex items-center gap-1.5 bg-white border border-slate-200 rounded-full px-3 h-9"
-                    >
-                        <MapPin className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-                        <span className="text-xs font-bold text-slate-700 flex-1 truncate text-left">{propertyName || 'All Properties'}</span>
-                        {properties.length > 0 && onPropertyChange && (
-                            <ChevronDown className={`w-3.5 h-3.5 text-slate-400 flex-shrink-0 transition-transform ${showPropDropdown ? 'rotate-180' : ''}`} />
-                        )}
-                    </button>
-                    <AnimatePresence>
-                        {showPropDropdown && properties.length > 0 && onPropertyChange && (
-                            <>
-                                <div className="fixed inset-0 z-[60]" onClick={() => setShowPropDropdown(false)} />
-                                <motion.div
-                                    initial={{ opacity: 0, y: 6, scale: 0.95 }}
-                                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                                    exit={{ opacity: 0, y: 6, scale: 0.95 }}
-                                    className="absolute left-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200 z-[70] overflow-hidden"
-                                >
-                                    <div className="p-1.5">
-                                        <button
-                                            onClick={() => { onPropertyChange('all'); setShowPropDropdown(false); }}
-                                            className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-colors ${!propertyId ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'}`}
-                                        >
-                                            <MapPin className="w-3.5 h-3.5" />
-                                            All Properties
-                                        </button>
-                                        {properties.map(prop => (
-                                            <button
-                                                key={prop.id}
-                                                onClick={() => { onPropertyChange(prop.id); setShowPropDropdown(false); }}
-                                                className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-colors ${propertyId === prop.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'}`}
-                                            >
-                                                <MapPin className="w-3.5 h-3.5" />
-                                                <span className="truncate">{prop.name}</span>
-                                            </button>
-                                        ))}
-                                    </div>
-                                </motion.div>
-                            </>
-                        )}
-                    </AnimatePresence>
+                <div className="min-w-0 flex-1">
+                    {properties.length > 0 && onPropertyChange ? (
+                        <RequestsPropertyPicker properties={properties} selectedId={propertyId ?? 'all'} onChange={onPropertyChange} />
+                    ) : (
+                        <div className="flex min-h-12 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-sm font-semibold text-text-secondary">
+                            <MapPin className="size-4 shrink-0" aria-hidden="true" />
+                            <span className="truncate">{propertyName || 'All Properties'}</span>
+                        </div>
+                    )}
                 </div>
                 {/* Status filter pill */}
                 <div className="flex-1 relative">
                     <select
                         value={statusFilter}
                         onChange={(e) => handleStatusChange(e.target.value)}
-                        className="w-full appearance-none bg-white border border-slate-200 rounded-full pl-3 pr-8 h-9 text-xs font-bold text-slate-700 focus:outline-none"
+                        aria-label="Status" className="h-12 w-full appearance-none rounded-xl border border-border bg-surface pl-3 pr-8 text-xs font-bold text-text-primary focus-visible:outline-2 focus-visible:outline-primary"
                     >
                         <option value="all">All Status</option>
                         <option value="open,assigned,in_progress,blocked">Open</option>

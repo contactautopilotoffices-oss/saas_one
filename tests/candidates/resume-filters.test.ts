@@ -11,7 +11,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { filterOptions, filterRecords, parseFilters, resetResumeColumnsCheck, resumeFieldAvailability } from "../../backend/lib/candidates/filter-search";
 import { blankFields, EMPTY_FILTERS, filterChips, hasBlankableFilter, withoutResumeFields, type SearchFilters } from "../../backend/lib/candidates/filters";
-import { createRecord, listRecords } from "../../backend/lib/candidates/records";
+import { listRecords } from "../../backend/lib/candidates/records";
 
 import { freshDb, MIGRATION, RESUME_FIELDS_MIGRATION } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
@@ -24,11 +24,15 @@ const f = (patch: Partial<SearchFilters> = {}): SearchFilters => ({ ...EMPTY_FIL
 const education = (level: "ug" | "pg" | "ppg", mode: "any" | "specific" | "none", picks: string[] = []) =>
   ({ ...EMPTY_FILTERS.education, [level]: { mode, picks } });
 
-async function seed(client: SupabaseClient) {
-  await createRecord(client, ORG, USER, { fullName: "Asha", email:"asha@example.test", location: "Thane", role: "Leasing Manager", noticePeriodDays: 90, remark: "leasing" });
-  await createRecord(client, ORG, USER, { fullName: "Bilal", email:"bilal@example.test", location: "Pune", role: "Leasing Executive", noticePeriodDays: 30, remark: "leasing" });
-  await createRecord(client, ORG, USER, { fullName: "Chitra", email:"chitra@example.test", location: "Mumbai", role: "Architect", noticePeriodDays: 60 });
-  await createRecord(client, ORG, USER, { fullName: "Dev", email:"dev@example.test", location: "Thane", role: "BMS Operator" });
+async function seed(db: PGlite) {
+  // Seed these historical schemas before the identity RPC used by today's intake exists.
+  await db.query(`with fixtures(name, city, role, days) as (values
+    ('Asha','Thane','Leasing Manager',90), ('Bilal','Pune','Leasing Executive',30),
+    ('Chitra','Mumbai','Architect',60), ('Dev','Thane','BMS Operator',null)),
+    people as (insert into candidates(organization_id,full_name,email,location)
+      select $1,name,lower(name)||'@example.test',city from fixtures returning id,full_name)
+    insert into candidate_applications(organization_id,candidate_id,role,notice_period_days)
+      select $1,id,role,days from people join fixtures on name=full_name`, [ORG]);
 }
 
 describe("resume filters, migration applied", () => {
@@ -43,7 +47,7 @@ describe("resume filters, migration applied", () => {
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     await db.query("insert into auth.users (id) values ($1)", [USER]);
     client = pgliteSupabase(db);
-    await seed(client);
+    await seed(db);
     await person("Asha", "industry = 'Real estate', ug_qualification = 'B.Com', pg_qualification = 'MBA', institute = 'University of Mumbai', education_type = 'full_time', degree_year = 2015, career_break = true");
     await person("Bilal", "industry = 'Coworking', ug_qualification = 'BBA', pg_qualification = 'none', institute = 'Pune University', education_type = 'part_time', degree_year = 2020, preferred_locations = $1, defence_background = 'army'", [["Mumbai", "Thane"]]);
     await person("Chitra", "industry = 'Real estate', ug_qualification = 'B.Arch', pg_qualification = 'M.Arch', degree_year = 2012, career_break = false");
@@ -108,8 +112,9 @@ describe("resume filters, migration applied", () => {
   });
 
   it("adds people serving notice to the notice filter", async () => {
-    assert.deepEqual(await names(f({ notice: ["30"] })), ["Bilal"]);
-    assert.deepEqual(await names(f({ notice: ["30"], servingNotice: true })), ["Asha", "Bilal"]);
+    assert.deepEqual(await names(f({ notice: ["30"] })), ["Bilal", "Dev"]);
+    assert.deepEqual(await names(f({ notice: ["30"], servingNotice: true })), ["Asha", "Bilal", "Dev"]);
+    assert.deepEqual(await names(f({ servingNotice: true })), ["Asha"]);
     assert.deepEqual(await names(f({ servingNotice: true })), ["Asha"]);
   });
 
@@ -158,7 +163,7 @@ describe("resume filters, before the migration is applied", () => {
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     await db.query("insert into auth.users (id) values ($1)", [USER]);
     client = pgliteSupabase(db);
-    await seed(client);
+    await seed(db);
   });
   beforeEach(() => resetResumeColumnsCheck());
   after(async () => {

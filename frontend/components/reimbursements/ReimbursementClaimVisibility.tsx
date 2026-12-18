@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/frontend/components/ui/button';
 import { Input, inputClassName } from '@/frontend/components/ui/input';
@@ -73,7 +74,7 @@ export default function ReimbursementClaimVisibility({ orgId, onSaved }: { orgId
         </div>
         {error && <p role="alert" className="text-sm text-error">{error}</p>}
         {message && <p role="status" className="text-sm text-text-primary">{message}</p>}
-        {!data && !error && <p role="status" className="text-sm text-text-secondary">Loading visibility settings…</p>}
+        {!data && !error && <SkeletonList rows={3} columns={3} label="Loading visibility settings…" />}
         {data && <>
             {!data.available && <p role="status" className="rounded-lg border border-border bg-surface-elevated p-3 text-sm text-text-secondary">Apply the claim visibility migration to save rules.</p>}
             <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (subject && saved !== scope && data.available) void save({ subject_type: kind, subject, scope: scope || null }); }}>

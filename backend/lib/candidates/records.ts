@@ -395,6 +395,11 @@ export async function listRecords(client: SupabaseClient, orgId: string, options
     listBlacklistMissingAt = Date.now();
     ({ data, error, count } = await run("candidate_records", RECORD_COLUMNS, false));
   }
+  // Owner 2026-12-16: a list read stops at the 5 s search limit (migration 20261216000007); say so plainly.
+  if (error && (error as { code?: string }).code === "57014") {
+    console.error("[candidates] load candidates", error);
+    throw new CandidateActionError(503, "The search took too long. Retry or narrow the filters.");
+  }
   if (error) fail("load candidates", error);
   const records = ((data ?? []) as unknown as (RecordRow & { blacklisted?: boolean })[]).map((row) => {
     const record = toRecord(row);

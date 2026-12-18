@@ -6,7 +6,7 @@ const reply = z.object({
   summary: z.string().trim().min(1).max(1200),
   themes: z.array(z.object({ title: z.string().trim().min(1).max(200), sources: z.array(z.number().int()).min(1).max(5) })).max(6),
 });
-const redact = (text: string) => text.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '[email]')
+export const redact = (text: string) => text.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, '[email]')
   .replace(/(?:\+?\d[\s().-]*){10,15}/g, '[phone]');
 
 export async function analyseForm(title: string, through: number, breakdowns: Breakdown[], responses: FormResponse[],

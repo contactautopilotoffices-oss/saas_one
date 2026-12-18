@@ -98,6 +98,7 @@ export default function SettingsView({ onUpdate }: SettingsViewProps) {
         if (typeof Notification === 'undefined') return;
         const result = await Notification.requestPermission();
         setNotifPerm(result);
+        if (result === 'granted') document.dispatchEvent(new Event('notification-permission-granted'));
         if (result === 'granted') showToast('Notifications enabled');
     };
 

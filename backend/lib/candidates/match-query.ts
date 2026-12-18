@@ -61,3 +61,11 @@ export async function matchingPage(client: SupabaseClient, args: ReturnType<type
   if (error) throw error;
   return data as { ids: string[]; total: number };
 }
+
+/** How many people match each keyword on its own (with `filters`), counted in one read. Null before migration 20261214000006. */
+export async function matchingCounts(client: SupabaseClient, orgId: string, filters: FilterTerm[], keywords: string[]): Promise<number[] | null> {
+  const { data, error } = await client.rpc("recruitment_keyword_counts", { p_org: orgId, p_filters: filters, p_keywords: keywords });
+  if (error && ["42883", "PGRST202", "42703", "42P01"].includes(error.code)) return null;
+  if (error) throw error;
+  return data as number[];
+}

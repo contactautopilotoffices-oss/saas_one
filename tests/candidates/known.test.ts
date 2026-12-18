@@ -18,7 +18,7 @@ import { knownNote, resetKnownFlagCheck } from "../../backend/lib/candidates/kno
 import { parseSheet } from "../../backend/lib/candidates/parse-sheet";
 import { createRecord } from "../../backend/lib/candidates/records";
 import { processResumeText } from "../../backend/lib/candidates/resume-text";
-import { clearDuplicateReview, confirmResumeUploads, dismissRepeat, listRepeats, listResumeFiles, parseResumeQuery, prepareResumeUploads, resolveDuplicate, type ResumeStorage } from "../../backend/lib/candidates/resumes";
+import { clearDuplicateReview, confirmResumeUploads, deleteDuplicates, dismissAllRepeats, dismissRepeat, listRepeats, listResumeFiles, parseResumeQuery, prepareResumeUploads, resolveDuplicate, updateDuplicates, type ResumeStorage } from "../../backend/lib/candidates/resumes";
 
 import { freshDb, SOURCING_MIGRATION } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
@@ -65,6 +65,12 @@ const TEXTS: Record<string, string> = {
   "Asha CV.pdf": ASHA_CV,
   "Asha CV updated.pdf": `${ASHA_CV}\nUpdated November`,
   "Asha CV again.pdf": `${ASHA_CV}\nSent again`,
+  "Asha CV v5.pdf": `${ASHA_CV}
+Version 5`,
+  "Asha CV v6.pdf": `${ASHA_CV}
+Version 6`,
+  "Asha CV v7.pdf": `${ASHA_CV}
+Version 7`,
   "Someone new.pdf": "Zed Alam\nzed@nowhere.com\n9000000001\nTechnician\nExperience: 3 years",
 };
 const reader = async (_bytes: Uint8Array, fileName: string): Promise<string> => TEXTS[fileName] ?? "";
@@ -131,6 +137,9 @@ describe("already in the database: only a person who came a second time", () => 
     assert.equal(dupe.alreadyKnown?.previous?.fileName, "Asha CV.pdf");
     assert.equal(dupe.alreadyKnown?.previous?.uploadedBy, "Roohi");
     assert.equal(dupe.alreadyKnown?.sourcedFrom, "added by hand");
+    // Owner 2026-12-17: the two CVs compared, with a suggestion and the facts side by side.
+    assert.ok(["new", "old", "check"].includes(dupe.alreadyKnown?.compare?.suggestion ?? ""), "a suggestion is given");
+    assert.ok(dupe.alreadyKnown?.compare?.facts.some((f) => f.label === "Phone"));
 
     const flag = (await listActions(client, ORG, asha.candidateId)).find((a) => a.action === "duplicate_flagged")!;
     assert.deepEqual([flag.byName, flag.meta.source, flag.meta.fileName, flag.meta.rule], ["Shwetha", "resume", "Asha CV updated.pdf", 2]);
@@ -158,6 +167,24 @@ describe("already in the database: only a person who came a second time", () => 
     assert.equal(store.objects.has(`${ORG}/${third}.pdf`), false);
     const [note] = await listActions(client, ORG, asha.candidateId);
     assert.deepEqual([note.action, note.remark], ["remark", "Second CV deleted (Asha CV again.pdf); the CV on file was kept."]);
+  });
+
+  it("updates many second CVs at once: the ticked ones, then every one left (owner 2026-12-17)", async () => {
+    const b = await upload("Asha CV v5.pdf");
+    assert.deepEqual(await updateDuplicates(client, ORG, ME, { ids: [b] }), { updated: 1 });
+    assert.deepEqual(await pending(), []);
+    const [note] = await listActions(client, ORG, asha.candidateId);
+    assert.deepEqual([note.action, note.toValue], ["resume_attached", "CV updated: Asha CV v5.pdf"]);
+    assert.deepEqual(await updateDuplicates(client, ORG, ME, { ids: [b] }), { updated: 0 }, "a file already decided is skipped");
+    const c = await upload("Asha CV v6.pdf");
+    assert.equal((await pending())[0]?.id, c);
+    assert.deepEqual(await updateDuplicates(client, ORG, ME, { all: true }), { updated: 1 });
+    assert.deepEqual(await pending(), []);
+    const d = await upload("Asha CV v7.pdf");
+    assert.deepEqual(await deleteDuplicates(client, store.storage, ORG, ME, [d]), { deleted: 1 }, "Keep old CV deletes the new copy");
+    assert.deepEqual(await deleteDuplicates(client, store.storage, ORG, ME, [d]), { deleted: 0 }, "already gone: skipped");
+    assert.deepEqual(await pending(), []);
+    await assert.rejects(updateDuplicates(client, ORG, ME, { ids: [] }), /Send 1 to/);
   });
 
   it("names whose copy a same-bytes re-upload is", async () => {
@@ -189,6 +216,13 @@ describe("already in the database: only a person who came a second time", () => 
     assert.deepEqual([repeats, total], [[], 0]);
     await assert.rejects(dismissRepeat(client, ORG, USER, repeats[0]?.id ?? "00000000-0000-0000-0000-0000000000ff"), /already dismissed/);
     await assert.rejects(dismissRepeat(client, ORG, USER, "nope"), /uuid/);
+  });
+
+  it("dismisses every open repeat at once (owner 2026-12-17)", async () => {
+    await prepareResumeUploads(client, store.storage, ORG, HR2, { device: "Shwetha", files: [{ index: 0, name: "Asha again.pdf", size: 1000, sha256: sha("Asha CV.pdf") }] });
+    assert.equal((await listRepeats(client, ORG)).total, 1);
+    await dismissAllRepeats(client, ORG, USER);
+    assert.equal((await listRepeats(client, ORG)).total, 0);
   });
 
   it("clears both duplicate review queues while preserving uploads and activity", async () => {

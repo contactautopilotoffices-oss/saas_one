@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams, usePathname } from 'next/navigation';
+import { useParams, usePathname, useSearchParams } from 'next/navigation';
 import { Briefcase } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { SHELL_ICON_CLASS, shellItemClass, shellLabelClass } from '@/frontend/components/layout/shell/shellLook';
+import { isInPlaceConsolePath, pushDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
 
 
 const empty={canRaise:false,canOpen:false,pending:0};
@@ -50,6 +51,7 @@ export function useHiringRequestsPermission(org:string,userId?:string){return us
 export default function HiringRequestsNavLink({ onNavigate, compact = false, rail = false, shell = false }: { onNavigate?: () => void; compact?: boolean; rail?: boolean; shell?: boolean } = {}) {
     const pathname = usePathname();
     const params = useParams();
+    const searchParams = useSearchParams();
     const { membership, user } = useAuth();
     // Owner 2026-11-21: in every login but the tenant's; a property-only login (no organisation role) uses its property's organisation.
     const property = membership?.properties?.find(p => p.id === params?.propertyId);
@@ -58,10 +60,19 @@ export default function HiringRequestsNavLink({ onNavigate, compact = false, rai
     if (!permitted && !canOpen && !pending) return null;
     const label = 'Recruitment';
 
-    const active = !!pathname && /\/recruitment(\/|$)/.test(pathname);
+    // Owner 2026-12-17: on a console page (the org dashboard or a property console) Hiring requests open in place, in the
+    // console's main area (PettyCashShell / PropertyFinanceSlot), instead of leaving for the Recruitment workspace.
+    const inConsole = isInPlaceConsolePath(pathname);
+    const active = !!pathname && (/\/recruitment(\/|$)/.test(pathname) || (inConsole && searchParams?.get('tab') === 'hiring-requests'));
     return (
         <Link
-            onClick={() => onNavigate?.()}
+            onClick={event => {
+                onNavigate?.();
+                if (!inConsole || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                pushDashboardTab('hiring-requests');
+            }}
+            scroll={false}
             aria-current={active ? 'page' : undefined}
             title={label}
             href={`/${org}/recruitment`}

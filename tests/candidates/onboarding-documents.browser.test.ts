@@ -35,6 +35,7 @@ test("candidate downloads a letter and uploads a correction at desktop and phone
         return route.fulfill({json:{ok:true}});
       });
       await page.goto("https://portal.test/api/public/hr-onboarding#test-private-link");
+      await page.getByRole("button",{name:"Documents",exact:true}).click();
       await page.getByText("HR’s feedback: Please include the last page.").waitFor();
       const [download] = await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"Download appointment letter"}).click()]);
       assert.equal(download.suggestedFilename(),"appointment-letter.pdf");

@@ -45,6 +45,7 @@ import IssueTrackingDashboard from '@/frontend/components/master-admin/IssueTrac
 import DailyProgressDashboard from './DailyProgressDashboard';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
 import CouncilChamber from '@/frontend/components/master-council/CouncilChamber';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 type Tab = 'overview' | 'bd-pipeline' | 'analytics' | 'daily-progress' | 'usage' | 'organizations' | 'tickets' | 'users' | 'visitors' | 'invite-links' | 'ai-insights' | 'ai-assistant' | 'council' | 'issue-config' | 'modules' | 'settings' | 'resolvers' | 'super-tenants' | 'whatsapp-templates' | 'issues' | 'email-config' | 'ocr-monitor';
 
@@ -103,7 +104,7 @@ interface SystemUser {
 }
 
 const MasterAdminDashboard = () => {
-    const { dashboardContent, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, navigateDashboard } = useDashboardContent();
     const { user, signOut } = useAuth();
     const { theme, toggleTheme } = useTheme();
     const router = useRouter();
@@ -139,7 +140,9 @@ const MasterAdminDashboard = () => {
 
     useEffect(() => {
         const tabParam = searchParams.get('tab');
-        if (tabParam) {
+        // Petty Cash, Reimbursements and Hiring requests are drawn by the page's content slot, not by a tab of this console;
+        // keeping the last real tab means Back from them lands on it instead of an empty screen.
+        if (tabParam && !['petty-cash', 'reimbursements', 'hiring-requests'].includes(tabParam)) {
             setActiveTabRaw(tabParam as Tab);
         }
     }, [searchParams]);
@@ -470,17 +473,17 @@ const MasterAdminDashboard = () => {
     };
 
     // Owner 2026-11-30: every tab sits in one of the unified app shell's fixed module groups (shellLook.ts).
-    const navItems: { id: Tab, label: string, icon: any, group: ShellGroupId }[] = [
+    const navItems: { id: Tab, label: string, icon: any, group: ShellGroupId, family?: string }[] = [
         { id: 'overview', label: 'Console', icon: ShieldCheck, group: 'home' },
         // Agent Council sits second on purpose. It was originally 15th of 21 in a
         // sidebar whose nav scrolls behind a 5px scrollbar, so it sat below the fold
         // on a 1080p screen and read as "not built". Position is the whole fix.
-        { id: 'council', label: 'Agent Council', icon: Sparkles, group: 'insights' },
+        { id: 'council', label: 'Agent Council', family: 'AI & Agents', icon: Sparkles, group: 'insights' },
         { id: 'bd-pipeline', label: 'BD Pipeline', icon: TrendingUp, group: 'work' },
-        { id: 'analytics', label: 'Engagement', icon: Activity, group: 'insights' },
-        { id: 'daily-progress', label: 'Daily Progress', icon: LayoutGrid, group: 'insights' },
-        { id: 'usage', label: 'Usage Overview', icon: Gauge, group: 'insights' },
-        { id: 'ocr-monitor', label: 'OCR Monitor', icon: ScanText, group: 'insights' },
+        { id: 'analytics', label: 'Engagement', family: 'Usage & activity', icon: Activity, group: 'insights' },
+        { id: 'daily-progress', label: 'Daily Progress', family: 'Usage & activity', icon: LayoutGrid, group: 'insights' },
+        { id: 'usage', label: 'Usage Overview', family: 'Usage & activity', icon: Gauge, group: 'insights' },
+        { id: 'ocr-monitor', label: 'OCR Monitor', family: 'AI & Agents', icon: ScanText, group: 'insights' },
         { id: 'resolvers', label: 'Resolvers', icon: Wrench, group: 'people' },
         { id: 'organizations', label: 'Organizations', icon: Building2, group: 'admin' },
         { id: 'tickets', label: 'Support Tickets', icon: Ticket, group: 'work' },
@@ -488,19 +491,19 @@ const MasterAdminDashboard = () => {
         { id: 'super-tenants', label: 'Super Tenants', icon: Key, group: 'people' },
         { id: 'visitors', label: 'Visitors', icon: UserCircle, group: 'ops' },
         { id: 'invite-links', label: 'Invite Links', icon: LinkIcon, group: 'admin' },
-        { id: 'ai-insights', label: 'AI Intelligence', icon: Brain, group: 'insights' },
-        { id: 'ai-assistant', label: 'AI Assistant', icon: MessageSquareCode, group: 'insights' },
+        { id: 'ai-insights', label: 'AI Intelligence', family: 'AI & Agents', icon: Brain, group: 'insights' },
+        { id: 'ai-assistant', label: 'AI Assistant', family: 'AI & Agents', icon: MessageSquareCode, group: 'insights' },
         { id: 'issue-config', label: 'Issue Mapping', icon: LayoutGrid, group: 'admin' },
         { id: 'issues', label: 'Issue Tracker', icon: AlertTriangle, group: 'work' },
-        { id: 'whatsapp-templates', label: 'WhatsApp Templates', icon: MessageCircle, group: 'admin' },
+        { id: 'whatsapp-templates', label: 'WhatsApp Templates', family: 'Messaging', icon: MessageCircle, group: 'admin' },
         { id: 'modules', label: 'Module Control', icon: LayoutGrid, group: 'admin' },
-        { id: 'email-config', label: 'Email Control', icon: Mail, group: 'admin' },
+        { id: 'email-config', label: 'Email Control', family: 'Messaging', icon: Mail, group: 'admin' },
         { id: 'settings', label: 'System', icon: Settings, group: 'admin' },
     ];
 
     const fullName = (user?.user_metadata?.full_name as string | undefined) || 'Master Admin';
     const photo = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
-    const tabLabel = dashboardContent !== undefined ? 'Petty Cash' : (navItems.find(item => item.id === activeTab)?.label || 'Console');
+    const tabLabel = dashboardContent !== undefined ? (dashboardTitle || 'Petty Cash') : (navItems.find(item => item.id === activeTab)?.label || 'Console');
     const fullBleed = activeTab === 'ai-assistant' || activeTab === 'council';
 
     return (
@@ -515,8 +518,8 @@ const MasterAdminDashboard = () => {
                     { id: 'invite-links', label: 'Invite Links', icon: LinkIcon, title: 'Invite links', onSelect: () => handleTabChange('invite-links') },
                 ]}
                 items={[
-                    ...navItems.map(item => ({ id: item.id, label: item.label, group: item.group, icon: item.icon, active: activeTab === item.id, onSelect: () => handleTabChange(item.id) })),
-                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    ...navItems.map(item => ({ id: item.id, label: item.label, group: item.group, icon: item.icon, family: item.family, active: activeTab === item.id, onSelect: () => handleTabChange(item.id) })),
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }: { rail: boolean; onNavigate: () => void; count: number }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
                     // Owner 2026-11-21: shown only to the people HR Configs picks
                     { id: 'hiring-requests', label: 'Hiring requests', group: 'people' as const, icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
                 ]}
@@ -540,7 +543,7 @@ const MasterAdminDashboard = () => {
             />
 
             {/* Main Content */}
-            <main id="main-scroll-container" className={`flex-1 min-w-0 transition-[margin] duration-300 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main data-shell-content id="main-scroll-container" className={`flex-1 min-w-0 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
                 {/* Header: the unified app shell's top bar (owner 2026-11-30). The AI Assistant and Agent Council tabs
                     fill the screen with their own top row, so they get no header, as before. */}
@@ -2313,7 +2316,7 @@ const MasterVisitorsTab = () => {
                                             <div className="flex items-center gap-3">
                                                 {visitor.photo_url ? (
                                                     <img
-                                                        src={visitor.photo_url}
+                                                        src={maskStorageUrl(visitor.photo_url)}
                                                         alt={visitor.name}
                                                         className="w-10 h-10 rounded-full object-cover border-2 border-slate-100"
                                                     />
@@ -2396,7 +2399,7 @@ const MasterVisitorsTab = () => {
                                 <div className="flex items-center gap-4">
                                     {selectedVisitor.photo_url ? (
                                         <img
-                                            src={selectedVisitor.photo_url}
+                                            src={maskStorageUrl(selectedVisitor.photo_url)}
                                             alt={selectedVisitor.name}
                                             className="w-20 h-20 rounded-2xl object-cover border-4 border-white/30"
                                         />

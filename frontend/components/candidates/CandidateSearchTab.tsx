@@ -109,7 +109,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
     const [dataVersion, setDataVersion] = useState(0);
     // A position opened in Search (its filters loaded) or in the Pipeline. The nonce makes the same position reopenable.
     const [searchRequest, setSearchRequest] = useState<{ position: Position; nonce: number } | null>(null);
-    const [pipelineRequest, setPipelineRequest] = useState<{ positionId: string; nonce: number } | null>(
+    const [pipelineRequest, setPipelineRequest] = useState<{ positionId: string; nonce: number; configure?: boolean } | null>(
         initialPositionId ? { positionId: initialPositionId, nonce: 1 } : null,
     );
     // Owner 2026-11-30: the host can name another position later (ECHO opening a role); same update-during-render as above.
@@ -178,7 +178,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
         if (!visited[v]) setVisited(s => ({ ...s, [v]: true }));
     };
     const openSearch = (position: Position) => { setSearchRequest(r => ({ position, nonce: (r?.nonce ?? 0) + 1 })); open('search'); };
-    const openPipeline = (position: Position) => { setPipelineRequest(r => ({ positionId: position.id, nonce: (r?.nonce ?? 0) + 1 })); open('pipeline'); };
+    const openPipeline = (position: Position, configure = false) => { setPipelineRequest(r => ({ positionId: position.id, configure, nonce: (r?.nonce ?? 0) + 1 })); open('pipeline'); };
 
     if (noAccess) {
         return (

@@ -12,6 +12,7 @@ import {
 import { daysSince, PICK_LABELS, pickVerdict, RESUME_BATCH, RESUME_LINK_BATCH, RESUME_REMIND_AFTER_DAYS, thisYearRange, type PickVerdict } from '@/backend/lib/candidates/resume-pick';
 import { resumeSourceLabel, sourceFromResumeName } from '@/backend/lib/candidates/resume-source';
 import Skeleton from '@/frontend/components/ui/Skeleton';
+import { putFile, sha256Hex } from './resume-upload';
 import { api, qs } from './api';
 import CandidatePicker from './CandidatePicker';
 import { useCandidateProfile } from './useCandidateProfile';
@@ -115,56 +116,143 @@ function ResumeSourceFields({ value, onChange, label, disabled, automatic = fals
     </div>;
 }
 
+type DupChoice = 'new' | 'old';
+type DupFilter = 'all' | 'new' | 'old' | 'check';
+const DUP_SUGGEST: Record<'new' | 'old' | 'check', { label: string; tone: 'teal' | 'grey' | 'amber'; box: string }> = {
+    new: { label: 'Use new', tone: 'teal', box: 'bg-primary/10 text-primary-dark dark:text-primary-light' },
+    old: { label: 'Keep old', tone: 'grey', box: 'bg-surface-elevated text-text-primary' },
+    check: { label: 'Check first', tone: 'amber', box: 'bg-amber-50 text-amber-900 dark:bg-amber-400/10 dark:text-amber-100' },
+};
+/** How long a decision waits before it is sent, so Undo can take it back (owner 2026-12-17). */
+const DUP_UNDO_MS = 6000;
+const DUP_PAGE = 20;
+const SEG = 'h-8 px-3 text-xs font-semibold transition-colors disabled:opacity-50';
+
+/**
+ * Resume duplicate review (owner 2026-12-17 redesign, from the mockup): two tabs (second CVs to decide, same file
+ * uploaded again), a suggestion on every second CV with the reason, the old and new file side by side, "Keep old" /
+ * "Use new" on each row, bulk actions on the ticked ones or the page's suggestions, a compare panel, and Undo for a
+ * few seconds instead of a confirm. "Clear lists" sits behind the "more" button so it is not clicked by mistake.
+ */
 function DuplicatesPanel({ orgId, reloadKey, onChanged }: { orgId: string; reloadKey: number; onChanged: () => void }) {
     const { notify, reportError } = useUi();
     const [visible, setVisible] = useState(false);
+    const [tab, setTab] = useState<'new' | 'repeat'>('new');
     const [filePage, setFilePage] = useState(1);
     const [repeatPage, setRepeatPage] = useState(1);
     const [confirmClear, setConfirmClear] = useState(false);
+    const [confirmAll, setConfirmAll] = useState(false);
+    const [moreOpen, setMoreOpen] = useState(false);
     const [loadError, setLoadError] = useState('');
     const [state, setState] = useState<{ files: ResumeFile[]; total: number } | null>(null);
     const [nonce, setNonce] = useState(0);
     const [loadedPages, setLoadedPages] = useState({ files: 1, repeats: 1 });
     const [busy, setBusy] = useState<string | null>(null);
-    const [confirm, setConfirm] = useState<string | null>(null);
     const [repeats, setRepeats] = useState<{ repeats: ResumeRepeat[]; total: number }>({ repeats: [], total: 0 });
+    const [picked, setPicked] = useState<Set<string>>(() => new Set());
+    const [filter, setFilter] = useState<DupFilter>('all');
+    const [search, setSearch] = useState('');
+    const [focus, setFocus] = useState<string | null>(null);
+    // Decided but not sent yet (Undo still possible): hidden from the list meanwhile.
+    const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+    const [toast, setToast] = useState('');
+    const queued = useRef<{ batches: { ids: string[]; choice: DupChoice }[]; timer: number } | null>(null);
+
     useEffect(() => {
         const ctrl = new AbortController();
         void Promise.all([
-            api<ResumeFilesResponse>(`/api/candidates/resumes${qs({ orgId, link: 'duplicate', pageSize: 20, page: filePage })}`, { signal: ctrl.signal }),
+            api<ResumeFilesResponse>(`/api/candidates/resumes${qs({ orgId, link: 'duplicate', pageSize: DUP_PAGE, page: filePage })}`, { signal: ctrl.signal }),
             api<{ repeats: ResumeRepeat[]; total: number }>(`/api/candidates/resumes/repeats${qs({ orgId, page: repeatPage })}`, { signal: ctrl.signal }),
         ]).then(([res, rep]) => {
             if (ctrl.signal.aborted) return;
             if (!res.ok || !rep.ok) { setLoadError(!res.ok ? res.error : !rep.ok ? rep.error : ''); return; }
             setLoadError('');
-            if (filePage > 1 && !res.data.files.length) setFilePage(page => Math.max(1, Math.min(page, Math.ceil(res.data.total / 20))));
-            if (repeatPage > 1 && !rep.data.repeats.length) setRepeatPage(page => Math.max(1, Math.min(page, Math.ceil(rep.data.total / 20))));
+            if (filePage > 1 && !res.data.files.length) setFilePage(page => Math.max(1, Math.min(page, Math.ceil(res.data.total / DUP_PAGE))));
+            if (repeatPage > 1 && !rep.data.repeats.length) setRepeatPage(page => Math.max(1, Math.min(page, Math.ceil(rep.data.total / DUP_PAGE))));
             setState({ files: res.data.files, total: res.data.total });
+            setPicked(prev => { const here = new Set(res.data.files.map(f => f.id)); const next = new Set([...prev].filter(id => here.has(id))); return next.size === prev.size ? prev : next; });
             setRepeats(rep.data);
             setLoadedPages({ files: filePage, repeats: repeatPage });
         });
         return () => ctrl.abort();
     }, [orgId, reloadKey, nonce, filePage, repeatPage]);
+
+    const fail = (res: { error: string; noAccess?: boolean }) => { notify(res.error, 'error'); if (res.noAccess) reportError(res as Parameters<typeof reportError>[0]); };
+
+    /** Sends a decision now. On failure the rows come back. */
+    const send = async (batches: { ids: string[]; choice: DupChoice }[]) => {
+        let changed = false;
+        for (const b of batches) {
+            const res = await api<{ updated?: number; deleted?: number }>('/api/candidates/resumes/duplicates', { json: { orgId, action: b.choice === 'new' ? 'update' : 'delete', ids: b.ids } });
+            if (!res.ok) { fail(res); setHidden(prev => { const next = new Set(prev); b.ids.forEach(id => next.delete(id)); return next; }); continue; }
+            changed = true;
+        }
+        setNonce(n => n + 1);
+        if (changed) onChanged();
+    };
+    const sendRef = useRef(send);
+    const flush = () => {
+        const q = queued.current;
+        if (!q) return;
+        window.clearTimeout(q.timer);
+        queued.current = null;
+        setToast('');
+        void sendRef.current(q.batches);
+    };
+    const flushRef = useRef(flush);
+    // The latest handlers for the Undo timer and for closing the page mid-wait (a decision is never lost).
+    useEffect(() => { sendRef.current = send; flushRef.current = flush; });
+    useEffect(() => () => flushRef.current(), []);
+
+    const decide = (batches: { ids: string[]; choice: DupChoice }[], label: string) => {
+        const live = batches.map(b => ({ ...b, ids: b.ids.filter(id => !hidden.has(id)) })).filter(b => b.ids.length);
+        if (!live.length) return;
+        flush();
+        setHidden(prev => { const next = new Set(prev); live.forEach(b => b.ids.forEach(id => next.add(id))); return next; });
+        setPicked(new Set());
+        setToast(label);
+        queued.current = { batches: live, timer: window.setTimeout(() => flushRef.current(), DUP_UNDO_MS) };
+    };
+    const undo = () => {
+        const q = queued.current;
+        if (!q) return;
+        window.clearTimeout(q.timer);
+        queued.current = null;
+        setHidden(prev => { const next = new Set(prev); q.batches.forEach(b => b.ids.forEach(id => next.delete(id))); return next; });
+        setToast('');
+    };
+    const close = () => { if (busy) return; flush(); setVisible(false); setConfirmClear(false); setConfirmAll(false); setMoreOpen(false); };
+
+    const updateAll = async () => {
+        flush();
+        setBusy('all');
+        const res = await api<{ updated: number }>('/api/candidates/resumes/duplicates', { json: { orgId, action: 'update', all: true } });
+        setBusy(null);
+        setConfirmAll(false);
+        if (!res.ok) { fail(res); return; }
+        notify(`${formatCount(res.data.updated)} CV${res.data.updated === 1 ? '' : 's'} moved to the new file; the earlier ones are kept as older versions`, 'success');
+        setFilePage(1);
+        setNonce(n => n + 1);
+        onChanged();
+    };
     const dismiss = async (r: ResumeRepeat) => {
         setBusy(r.id);
         const res = await api<{ ok: true }>('/api/candidates/resumes/repeats', { json: { orgId, id: r.id } });
         setBusy(null);
-        if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
+        if (!res.ok) { fail(res); return; }
         setNonce(n => n + 1);
     };
-    const count = (state?.total ?? 0) + repeats.total;
-    const open = (id: string) => window.open(`/api/candidates/resumes/${encodeURIComponent(id)}${qs({ orgId, inline: true })}`, '_blank', 'noopener');
-    const act = async (f: ResumeFile, action: 'update' | 'delete') => {
-        setBusy(f.id);
-        const res = await api<{ ok: true }>(`/api/candidates/resumes/${encodeURIComponent(f.id)}/duplicate`, { json: { orgId, action } });
+    const dismissAll = async () => {
+        setBusy('repeats');
+        const res = await api<{ ok: true }>('/api/candidates/resumes/repeats', { json: { orgId, action: 'dismiss_all' } });
         setBusy(null);
-        setConfirm(null);
-        if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
-        notify(action === 'update' ? `${f.candidateName ?? 'The candidate'}'s CV updated to ${f.fileName}` : `${f.fileName} deleted; the CV on file was kept`, 'success');
+        if (!res.ok) { fail(res); return; }
+        setRepeatPage(1);
         setNonce(n => n + 1);
         onChanged();
     };
     const clear = async () => {
+        flush();
         setBusy('clear');
         const res = await api<{ ok: true }>('/api/candidates/resumes/repeats', { json: { orgId, action: 'clear' } });
         setBusy(null);
@@ -172,20 +260,44 @@ function DuplicatesPanel({ orgId, reloadKey, onChanged }: { orgId: string; reloa
         setFilePage(1);
         setRepeatPage(1);
         setNonce(n => n + 1);
-        if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
+        if (!res.ok) { fail(res); return; }
         notify('Duplicate review lists cleared', 'success');
         onChanged();
     };
+
+    const open = (id: string) => window.open(`/api/candidates/resumes/${encodeURIComponent(id)}${qs({ orgId, inline: true })}`, '_blank', 'noopener');
+    const sugOf = (f: ResumeFile) => f.alreadyKnown?.compare?.suggestion ?? 'check';
+    const pageFiles = (state?.files ?? []).filter(f => !hidden.has(f.id));
+    const needle = search.trim().toLowerCase();
+    const shown = pageFiles.filter(f => (filter === 'all' || sugOf(f) === filter) && (!needle || `${f.candidateName ?? ''} ${f.fileName}`.toLowerCase().includes(needle)));
+    const counts = { all: pageFiles.length, new: 0, old: 0, check: 0 };
+    pageFiles.forEach(f => { counts[sugOf(f)]++; });
+    const waiting = Math.max(0, (state?.total ?? 0) - ((state?.files ?? []).length - pageFiles.length));
+    const count = waiting + repeats.total;
+    const pickedIds = [...picked].filter(id => shown.some(f => f.id === id));
+    const allPicked = shown.length > 0 && shown.every(f => picked.has(f.id));
+    const suggestable = shown.filter(f => sugOf(f) !== 'check' && f.alreadyKnown?.compare);
+    const sel = shown.find(f => f.id === focus) ?? shown[0] ?? null;
     const paging = loadedPages.files !== filePage || loadedPages.repeats !== repeatPage;
-    const pagination = (page: number, total: number, setPage: (page: number) => void) => total > 20 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-2 text-xs text-text-secondary">
-            <span>{(page - 1) * 20 + 1}–{Math.min(page * 20, total)} of {formatCount(total)}</span>
+    const who = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
+    const togglePick = (id: string, on: boolean) => setPicked(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next; });
+
+    const pagination = (page: number, total: number, setPage: (page: number) => void) => total > DUP_PAGE && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-1 py-2 text-xs text-text-secondary">
+            <span>{(page - 1) * DUP_PAGE + 1}–{Math.min(page * DUP_PAGE, total)} of {formatCount(total)}</span>
             <div className="flex gap-1">
-                <button type="button" disabled={page <= 1 || !!busy || paging} onClick={() => setPage(page - 1)} className={K_BTN_GHOST}>Previous</button>
-                <button type="button" disabled={page * 20 >= total || !!busy || paging} onClick={() => setPage(page + 1)} className={K_BTN_GHOST}>Next</button>
+                <button type="button" disabled={page <= 1 || !!busy || paging} onClick={() => { flush(); setPage(page - 1); }} className={K_BTN_GHOST}>Previous</button>
+                <button type="button" disabled={page * DUP_PAGE >= total || !!busy || paging} onClick={() => { flush(); setPage(page + 1); }} className={K_BTN_GHOST}>Next</button>
             </div>
         </div>
     );
+    const tabBtn = (id: 'new' | 'repeat', label: string, n: number) => (
+        <button type="button" onClick={() => setTab(id)} aria-pressed={tab === id}
+            className={`-mb-px inline-flex h-10 items-center gap-2 border-b-2 px-3 text-sm font-semibold transition-colors ${tab === id ? 'border-primary text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary'}`}>
+            {label}<span className={`rounded-full px-2 py-px text-xs ${tab === id ? 'bg-primary/10 text-primary-dark dark:text-primary-light' : 'bg-surface-elevated text-text-secondary'}`}>{formatCount(n)}</span>
+        </button>
+    );
+
     return (
         <>
             <section className={`${K_CARD} flex flex-wrap items-center justify-between gap-2 px-4 py-3`} aria-label="Resume duplicate review">
@@ -195,93 +307,204 @@ function DuplicatesPanel({ orgId, reloadKey, onChanged }: { orgId: string; reloa
                 </div>
                 <button type="button" onClick={() => setVisible(true)} className={K_BTN}>View duplicates</button>
             </section>
-            <Dialog open={visible} onClose={() => { if (!busy) { setVisible(false); setConfirmClear(false); setConfirm(null); } }} size="lg"
-                labelId="resume-duplicates-title" title="Resume duplicate review"
+            <Dialog open={visible} onClose={close} size="xxl" labelId="resume-duplicates-title" title="Resume duplicate review"
+                description="Pick which CV each person keeps"
                 footer={confirmClear ? <>
+                    <span className="mr-auto text-sm text-text-secondary">Clear both lists without deciding? Files and history are kept.</span>
                     <button type="button" onClick={() => setConfirmClear(false)} disabled={!!busy} className={K_BTN_GHOST}>Cancel</button>
-                    <button type="button" onClick={() => void clear()} disabled={!!busy} className={K_BTN_PRIMARY}>{busy && <Spinner />}Clear both lists</button>
+                    <button type="button" onClick={() => void clear()} disabled={!!busy} className={K_BTN_PRIMARY}>{busy === 'clear' && <Spinner />}Clear both lists</button>
                 </> : <>
-                    <button type="button" onClick={() => { setVisible(false); setConfirm(null); }} disabled={!!busy} className={K_BTN_GHOST}>Close</button>
-                    <button type="button" onClick={() => setConfirmClear(true)} disabled={!!busy || !count || !!loadError} className={K_BTN}>Clear lists</button>
+                    {toast && (
+                        <span role="status" className="mr-auto inline-flex items-center gap-3 rounded-[10px] bg-slate-900 px-3 py-2 text-sm text-slate-50 dark:bg-slate-100 dark:text-slate-900">
+                            {toast}
+                            <button type="button" onClick={undo} className="font-semibold text-cyan-300 hover:underline dark:text-cyan-700">Undo</button>
+                        </span>
+                    )}
+                    <span className="relative">
+                        <button type="button" onClick={() => setMoreOpen(o => !o)} aria-expanded={moreOpen} aria-label="More actions" title="More actions" className={`${K_BTN} w-9 px-0`}><span aria-hidden className="text-lg leading-none">⋯</span></button>
+                        {moreOpen && (
+                            <span className="absolute bottom-11 right-0 z-10 w-56 rounded-xl border border-border bg-surface p-1 shadow-lg">
+                                <button type="button" onClick={() => { setMoreOpen(false); setConfirmClear(true); }} disabled={!!busy || !count || !!loadError} className="w-full rounded-lg px-3 py-2 text-left text-sm text-text-primary hover:bg-surface-elevated disabled:opacity-50">
+                                    Clear lists without deciding
+                                </button>
+                            </span>
+                        )}
+                    </span>
+                    <button type="button" onClick={close} disabled={!!busy} className={K_BTN}>Done</button>
                 </>}>
-            {confirmClear && <p role="status" className={`${K_WELL} mb-3 px-3 py-2 text-sm`}>Clear every pending entry from both lists? Uploaded files and candidate history are preserved.</p>}
-            {loadError && <p role="alert" className="text-sm text-error">{loadError} <button type="button" onClick={() => setNonce(n => n + 1)} className="underline">Retry</button></p>}
-            <h3 className={K_LABEL}>Already in the database {state && <span className="ml-1">{formatCount(state.total)}</span>}</h3>
-            {!state || paging ? (
-                <div className="mt-3 space-y-2">{[0, 1].map(i => <Skeleton key={i} className="h-12 w-full rounded-lg" />)}</div>
-            ) : state.total === 0 ? (
-                <p className="mt-2 text-sm text-text-secondary">No new CVs waiting for review.</p>
-            ) : state.files.length === 0 ? null : (
-                <ul className="mt-2 divide-y divide-border">
-                    {state.files.map(f => {
-                        const k = f.alreadyKnown;
-                        return (
-                            <li key={f.id} className="space-y-1.5 py-2.5">
-                                <div className="flex items-center gap-x-2">
-                                    <Avatar name={f.candidateName ?? f.fileName} size="sm" />
-                                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-text-primary" title={f.candidateName ?? ''}>{f.candidateName ?? 'Candidate'}</span>
-                                </div>
-                                <p className="text-xs text-text-secondary">
-                                    New CV <button type="button" onClick={() => open(f.id)} className="font-semibold text-primary-dark underline-offset-2 hover:underline">{f.fileName}</button>
-                                    {' · '}{f.deviceLabel ?? f.uploadedByEmail ?? 'someone'}, {formatDate(f.createdAt)}
-                                </p>
-                                {k?.previous && (
-                                    <p className="text-xs text-text-secondary">
-                                        CV on file <button type="button" onClick={() => open(k.previous!.id)} className="font-semibold text-text-primary underline-offset-2 hover:underline">{k.previous.fileName}</button>
-                                        {' · '}{k.previous.uploadedBy ?? 'someone'}{k.previous.uploadedAt ? `, ${formatDate(k.previous.uploadedAt)}` : ''}
-                                    </p>
+                <nav aria-label="Lists" className="-mt-1 mb-3 flex flex-wrap gap-1 border-b border-border">
+                    {tabBtn('new', 'New CVs to review', waiting)}
+                    {tabBtn('repeat', 'Uploaded again', repeats.total)}
+                </nav>
+                {loadError && <p role="alert" className="mb-2 text-sm text-error">{loadError} <button type="button" onClick={() => setNonce(n => n + 1)} className="underline">Retry</button></p>}
+
+                {tab === 'new' && (!state || paging ? (
+                    <div className="space-y-2">{[0, 1, 2].map(i => <Skeleton key={i} className="h-16 w-full rounded-lg" />)}</div>
+                ) : state.total === 0 ? (
+                    <p className="py-6 text-sm text-text-secondary">No new CVs waiting for review.</p>
+                ) : (
+                    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+                        <section aria-label="New CVs to review" className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <SearchBox value={search} onChange={setSearch} placeholder="Search name or file" label="Search name or file" className="w-full sm:w-56" />
+                                {(['all', 'new', 'old', 'check'] as DupFilter[]).map(id => (
+                                    <button key={id} type="button" onClick={() => setFilter(id)} aria-pressed={filter === id}
+                                        className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${filter === id ? 'border-primary bg-primary text-white' : 'border-border bg-surface text-text-primary hover:bg-surface-elevated'}`}>
+                                        {id === 'all' ? 'All' : DUP_SUGGEST[id].label}<span className="font-medium opacity-75">{counts[id]}</span>
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className={`${K_WELL} mt-3 flex flex-wrap items-center gap-2 px-3 py-2`}>
+                                {confirmAll ? (
+                                    <>
+                                        <span className="text-sm text-text-primary">Use the new file as the CV for all {who(waiting)}? The earlier CVs are kept as older versions.</span>
+                                        <span className="ml-auto flex gap-1">
+                                            <button type="button" onClick={() => setConfirmAll(false)} disabled={!!busy} className={K_BTN_GHOST}>Cancel</button>
+                                            <button type="button" onClick={() => void updateAll()} disabled={!!busy} className={K_BTN_PRIMARY}>{busy === 'all' && <Spinner />}Use new for all {formatCount(waiting)}</button>
+                                        </span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-text-primary">
+                                            <input type="checkbox" checked={allPicked} disabled={!!busy || !shown.length} onChange={e => setPicked(e.target.checked ? new Set(shown.map(f => f.id)) : new Set())} className="h-4 w-4 cursor-pointer rounded accent-primary" />
+                                            Select shown
+                                        </label>
+                                        <span className="text-xs text-text-secondary">{pickedIds.length ? `${pickedIds.length} selected` : 'None selected'}</span>
+                                        <span className="ml-auto flex flex-wrap gap-1.5">
+                                            <button type="button" disabled={!!busy || !pickedIds.length} onClick={() => decide([{ ids: pickedIds, choice: 'old' }], `${who(pickedIds.length)} kept the old CV`)} className={K_BTN}>Keep old CV</button>
+                                            <button type="button" disabled={!!busy || !pickedIds.length} onClick={() => decide([{ ids: pickedIds, choice: 'new' }], `${who(pickedIds.length)} moved to the new CV`)} className={K_BTN}>Use new CV</button>
+                                            <button type="button" disabled={!!busy || !suggestable.length} title="Take the suggestion on every row shown, except the ones marked Check first"
+                                                onClick={() => decide([
+                                                    { ids: suggestable.filter(f => sugOf(f) === 'new').map(f => f.id), choice: 'new' },
+                                                    { ids: suggestable.filter(f => sugOf(f) === 'old').map(f => f.id), choice: 'old' },
+                                                ], `${suggestable.length} suggestion${suggestable.length === 1 ? '' : 's'} accepted`)}
+                                                className={K_BTN_PRIMARY}>Accept {suggestable.length} suggestion{suggestable.length === 1 ? '' : 's'}</button>
+                                            <button type="button" onClick={() => setConfirmAll(true)} disabled={!!busy || waiting === 0} className={K_BTN_GHOST} title="Every second CV still waiting, on every page">Use new for all {formatCount(waiting)}</button>
+                                        </span>
+                                    </>
                                 )}
-                                {k?.sourcedAt && <p className="text-xs text-text-tertiary">First sourced {formatDate(k.sourcedAt)}{k.sourcedFrom ? ` from ${k.sourcedFrom}` : ''}{k.sourcedBy ? ` by ${k.sourcedBy}` : ''}</p>}
-                                <div className="flex flex-wrap items-center gap-x-1 gap-y-1 pt-0.5">
-                                    {confirm === f.id ? (
-                                        <>
-                                            <span className="text-xs text-text-secondary">Delete this copy?</span>
-                                            <button type="button" onClick={() => void act(f, 'delete')} disabled={!!busy} className={K_BTN_GHOST_DANGER}>{busy === f.id ? <Spinner /> : 'Delete'}</button>
-                                            <button type="button" onClick={() => setConfirm(null)} className={K_BTN_GHOST}>Keep</button>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <button type="button" onClick={() => void act(f, 'update')} disabled={!!busy} className={K_BTN} title="Use this file as the CV from now on; the earlier one stays as an older version">{busy === f.id ? <Spinner /> : 'Update the CV'}</button>
-                                            <button type="button" onClick={() => setConfirm(f.id)} disabled={!!busy} className={K_BTN_GHOST_DANGER}>Delete this copy</button>
-                                        </>
-                                    )}
+                            </div>
+
+                            {shown.length === 0 ? (
+                                <p className="py-6 text-sm text-text-secondary">{pageFiles.length ? 'Nothing here matches the filter.' : 'All decided on this page.'}</p>
+                            ) : (
+                                <ul className="mt-2 space-y-1">
+                                    {shown.map(f => {
+                                        const k = f.alreadyKnown;
+                                        const c = k?.compare ?? null;
+                                        const s = sugOf(f);
+                                        const on = sel?.id === f.id;
+                                        const name = f.candidateName ?? 'Candidate';
+                                        return (
+                                            <li key={f.id} className={`flex flex-wrap items-start gap-x-3 gap-y-2 rounded-xl px-3 py-2.5 transition-colors ${on ? 'bg-primary/5 ring-1 ring-inset ring-primary' : 'hover:bg-surface-elevated'}`}>
+                                                <input type="checkbox" checked={picked.has(f.id)} disabled={!!busy} onChange={e => togglePick(f.id, e.target.checked)} aria-label={`Select ${name}`} className="mt-2 h-4 w-4 shrink-0 cursor-pointer rounded accent-primary" />
+                                                <button type="button" onClick={() => setFocus(f.id)} aria-pressed={on} className="flex min-w-[14rem] flex-1 flex-col gap-1.5 rounded-md text-left">
+                                                    <span className="flex min-w-0 flex-wrap items-center gap-2">
+                                                        <Avatar name={f.candidateName ?? f.fileName} size="sm" />
+                                                        <span className="min-w-0 truncate text-sm font-semibold text-text-primary">{name}</span>
+                                                        {c ? <StatusPill tone={DUP_SUGGEST[s].tone}>{DUP_SUGGEST[s].label}</StatusPill> : <StatusPill tone="grey">No CV on file to compare</StatusPill>}
+                                                    </span>
+                                                    <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+                                                        {k?.previous && (
+                                                            <>
+                                                                <span className="inline-flex min-w-0 max-w-[15rem] items-center gap-1.5 rounded-md bg-surface-elevated px-2 py-0.5 text-text-secondary">
+                                                                    <span className="whitespace-nowrap font-semibold">On file</span><span className="truncate" title={k.previous.fileName}>{k.previous.fileName}</span>
+                                                                    {k.previous.uploadedAt && <span className="whitespace-nowrap">{formatDate(k.previous.uploadedAt)}</span>}
+                                                                </span>
+                                                                <span aria-hidden className="text-text-tertiary">→</span>
+                                                            </>
+                                                        )}
+                                                        <span className="inline-flex min-w-0 max-w-[17rem] items-center gap-1.5 rounded-md bg-primary/10 px-2 py-0.5 text-primary-dark dark:text-primary-light">
+                                                            <span className="whitespace-nowrap font-semibold">New</span><span className="truncate" title={f.fileName}>{f.fileName}</span>
+                                                            <span className="whitespace-nowrap opacity-80">{formatDate(f.createdAt)}</span>
+                                                        </span>
+                                                    </span>
+                                                    <span className="text-xs text-text-primary">{c?.summary ?? 'Open both files to compare'}<span className="text-text-secondary"> · by {f.deviceLabel ?? f.uploadedByEmail ?? 'someone'}</span></span>
+                                                </button>
+                                                <span role="group" aria-label={`Which CV ${name} keeps`} className="ml-7 mt-0.5 inline-flex shrink-0 overflow-hidden rounded-[10px] border border-border sm:ml-0">
+                                                    <button type="button" disabled={!!busy} onClick={() => decide([{ ids: [f.id], choice: 'old' }], `${name} keeps the old CV`)}
+                                                        className={`${SEG} ${c && s === 'old' ? 'bg-primary/10 text-primary-dark dark:text-primary-light' : 'bg-surface text-text-primary hover:bg-surface-elevated'}`}>Keep old</button>
+                                                    <button type="button" disabled={!!busy} onClick={() => decide([{ ids: [f.id], choice: 'new' }], `${name} now uses the new CV`)}
+                                                        className={`${SEG} border-l border-border ${c && s === 'new' ? 'bg-primary/10 text-primary-dark dark:text-primary-light' : 'bg-surface text-text-primary hover:bg-surface-elevated'}`}>Use new</button>
+                                                </span>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            )}
+                            {pagination(filePage, state.total, setFilePage)}
+                        </section>
+
+                        {sel && (
+                            <aside aria-label="Compare CVs" className={`${K_WELL} flex flex-col gap-3 self-start px-4 py-4 lg:sticky lg:top-0`}>
+                                <div className="flex items-center gap-2.5">
+                                    <Avatar name={sel.candidateName ?? sel.fileName} />
+                                    <div className="min-w-0">
+                                        <p className="truncate text-[15px] font-semibold text-text-primary">{sel.candidateName ?? 'Candidate'}</p>
+                                        {sel.alreadyKnown?.sourcedAt && <p className="text-xs text-text-secondary">First sourced {formatDate(sel.alreadyKnown.sourcedAt)}{sel.alreadyKnown.sourcedBy ? ` by ${sel.alreadyKnown.sourcedBy}` : ''}</p>}
+                                    </div>
                                 </div>
-                            </li>
-                        );
-                    })}
-                </ul>
-            )}
-            {state && pagination(filePage, state.total, setFilePage)}
-            <div className="mt-3 border-t border-border pt-3">
-                <h3 className={K_LABEL}>Same CV uploaded again {state && <span className="ml-1">{formatCount(repeats.total)}</span>}</h3>
-                {state && !paging && (repeats.total === 0 ? <p className="mt-2 text-sm text-text-secondary">No repeated uploads waiting for review.</p> : (
-                    <ul className="mt-1 divide-y divide-border">
-                        {repeats.repeats.map(r => (
-                            <li key={r.id} className="py-3">
-                                {/* Owner 2026-11-17: who uploaded it again and who first, each on its own row. */}
-                                <div className="flex items-center gap-x-2.5">
-                                    <Avatar name={r.candidateName ?? r.fileName} size="sm" />
-                                    <span className="min-w-0 flex-1">
-                                        <span className="block truncate text-sm font-semibold text-text-primary" title={r.candidateName ?? r.fileName}>{r.candidateName ?? 'Not linked to a candidate'}</span>
-                                        <button type="button" onClick={() => open(r.fileId)} title={`Open ${r.fileName}`} className="block max-w-full truncate text-left text-xs font-medium text-primary-dark underline-offset-2 hover:underline">{r.fileName}</button>
-                                    </span>
-                                    <button type="button" onClick={() => void dismiss(r)} disabled={!!busy} className={K_BTN_GHOST} title="Seen: take it off this list (the note in the person's history stays)">{busy === r.id ? <Spinner /> : 'Dismiss'}</button>
+                                {sel.alreadyKnown?.compare ? (
+                                    <>
+                                        <p className={`rounded-xl px-3 py-2 text-[13px] leading-relaxed ${DUP_SUGGEST[sel.alreadyKnown.compare.suggestion].box}`}>
+                                            <span className="font-semibold">Suggested: {DUP_SUGGEST[sel.alreadyKnown.compare.suggestion].label.toLowerCase()}.</span> {sel.alreadyKnown.compare.reason}
+                                        </p>
+                                        <table className="w-full border-collapse text-xs">
+                                            <thead>
+                                                <tr className="text-text-secondary"><th scope="col" className="py-1 text-left font-semibold"><span className="sr-only">Detail</span></th><th scope="col" className="px-2 py-1 text-left font-semibold">On file</th><th scope="col" className="px-2 py-1 text-left font-semibold text-primary-dark dark:text-primary-light">New</th></tr>
+                                            </thead>
+                                            <tbody>
+                                                {sel.alreadyKnown.compare.facts.map(x => (
+                                                    <tr key={x.label} className="border-t border-border-subtle align-top">
+                                                        <th scope="row" className="whitespace-nowrap py-1.5 pr-1 text-left font-medium text-text-secondary">{x.label}</th>
+                                                        <td className="break-words px-2 py-1.5 text-text-primary">{x.old}</td>
+                                                        <td className={`break-words px-2 py-1.5 ${x.changed ? 'bg-primary/10 font-semibold text-primary-dark dark:text-primary-light' : 'text-text-primary'}`}>{x.new}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </>
+                                ) : <p className="text-[13px] text-text-secondary">There is no earlier CV on file to compare with. Open the new file to check it.</p>}
+                                <div className="flex gap-2">
+                                    {sel.alreadyKnown?.previous && <button type="button" onClick={() => open(sel.alreadyKnown!.previous!.id)} className={`${K_BTN} flex-1`}>Open old CV</button>}
+                                    <button type="button" onClick={() => open(sel.id)} className={`${K_BTN} flex-1`}>Open new CV</button>
                                 </div>
-                                <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 text-xs">
-                                    <dt className="text-text-secondary">Uploaded again</dt>
-                                    <dd className="truncate font-semibold text-text-primary">{r.againBy ?? 'Someone'}</dd>
-                                    <dd className="tabular-nums text-text-secondary">{formatDate(r.againAt)}</dd>
-                                    <dt className="text-text-secondary">First uploaded</dt>
-                                    <dd className="truncate font-semibold text-text-primary">{r.firstBy ?? 'Someone'}</dd>
-                                    <dd className="tabular-nums text-text-secondary">{r.firstAt ? formatDate(r.firstAt) : ''}</dd>
-                                </dl>
-                                <p className="mt-1.5 text-xs text-text-tertiary">Same file, so it was not saved a second time.</p>
-                            </li>
-                        ))}
-                    </ul>
+                                <p className="text-xs text-text-secondary">Use new keeps the old CV as an older version on the profile. Keep old deletes the new copy.</p>
+                            </aside>
+                        )}
+                    </div>
                 ))}
-                {pagination(repeatPage, repeats.total, setRepeatPage)}
-            </div>
+
+                {tab === 'repeat' && (!state || paging ? (
+                    <div className="space-y-2">{[0, 1].map(i => <Skeleton key={i} className="h-12 w-full rounded-lg" />)}</div>
+                ) : repeats.total === 0 ? (
+                    <p className="py-6 text-sm text-text-secondary">No repeated uploads waiting for review.</p>
+                ) : (
+                    <section aria-label="Uploaded again">
+                        <div className={`${K_WELL} flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-text-primary`}>
+                            <span>The exact same file was uploaded again, so nothing was saved twice. These are for your information.</span>
+                            <button type="button" onClick={() => void dismissAll()} disabled={!!busy} className={`${K_BTN_PRIMARY} ml-auto`}>{busy === 'repeats' && <Spinner />}Dismiss all {formatCount(repeats.total)}</button>
+                        </div>
+                        <div className="mt-2 overflow-x-auto">
+                            <table className={K_TABLE}>
+                                <thead><tr><th scope="col" className={K_TH}>Candidate</th><th scope="col" className={K_TH}>File</th><th scope="col" className={K_TH}>Uploaded again</th><th scope="col" className={K_TH}>First uploaded</th><th scope="col" className={K_TH}><span className="sr-only">Action</span></th></tr></thead>
+                                <tbody>
+                                    {repeats.repeats.map(r => (
+                                        <tr key={r.id} className={K_TR}>
+                                            <td className={`${K_TD} font-semibold text-text-primary`}>{r.candidateName ?? 'Not linked to a candidate'}</td>
+                                            <td className={`${K_TD} max-w-[18rem]`}><button type="button" onClick={() => open(r.fileId)} title={`Open ${r.fileName}`} className="block max-w-full truncate text-left text-primary-dark underline-offset-2 hover:underline dark:text-primary-light">{r.fileName}</button></td>
+                                            <td className={K_TD}>{r.againBy ?? 'Someone'} <span className="text-text-secondary">· {formatDate(r.againAt)}</span></td>
+                                            <td className={`${K_TD} text-text-secondary`}>{r.firstBy ?? 'Someone'}{r.firstAt ? ` · ${formatDate(r.firstAt)}` : ''}</td>
+                                            <td className={`${K_TD} text-right`}><button type="button" onClick={() => void dismiss(r)} disabled={!!busy} className={K_BTN_GHOST} title="Seen: take it off this list (the note in the person's history stays)">{busy === r.id ? <Spinner /> : 'Dismiss'}</button></td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                        {pagination(repeatPage, repeats.total, setRepeatPage)}
+                    </section>
+                ))}
             </Dialog>
         </>
     );
@@ -332,11 +555,6 @@ function endOfDay(day: string): number | null {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function sha256Hex(file: File): Promise<string> {
-    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-}
-
 /** Runs `worker` over `items`, at most `size` at a time. */
 async function pool<T>(items: T[], size: number, worker: (item: T) => Promise<void>): Promise<void> {
     let next = 0;
@@ -348,35 +566,6 @@ async function pool<T>(items: T[], size: number, worker: (item: T) => Promise<vo
         }
     };
     await Promise.all(Array.from({ length: Math.min(size, items.length) }, lane));
-}
-
-/** PUT the bytes to a one-time upload link (the request supabase-js makes, by hand so the progress bar can move). */
-function putFile(
-    signedUrl: string, file: File, contentType: string, onProgress: (sent: number) => void, register: (xhr: XMLHttpRequest | null) => void,
-): Promise<'ok' | 'cancelled' | string> {
-    return new Promise(resolve => {
-        const xhr = new XMLHttpRequest();
-        register(xhr);
-        xhr.open('PUT', signedUrl);
-        xhr.setRequestHeader('x-upsert', 'true');
-        const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        if (anon) { xhr.setRequestHeader('apikey', anon); xhr.setRequestHeader('Authorization', `Bearer ${anon}`); }
-        xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(Math.min(e.loaded, file.size)); };
-        xhr.onload = () => {
-            register(null);
-            resolve(xhr.status >= 200 && xhr.status < 300 ? 'ok'
-                : xhr.status === 413 ? 'Larger than storage allows'
-                : xhr.status === 415 ? 'Storage refused this file type'
-                : `Upload failed (${xhr.status})`);
-        };
-        xhr.onerror = () => { register(null); resolve('The connection dropped'); };
-        xhr.onabort = () => { register(null); resolve('cancelled'); };
-        const body = new FormData();
-        body.append('cacheControl', '3600');
-        // The stored type comes from the extension (the server decided it); a laptop may report no type for .doc files.
-        body.append('', new File([file], file.name, { type: contentType }));
-        xhr.send(body);
-    });
 }
 
 function saveBlob(blob: Blob, name: string) {

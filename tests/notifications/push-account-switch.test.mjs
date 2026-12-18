@@ -107,3 +107,23 @@ test('a token arriving after an account switch does not register the old account
     assert.deepEqual(updates, [['tech', phone, 'tech-token']]);
     cleanup();
 });
+
+test('background FCM sync waits for permission without opening a prompt', async () => {
+    const permission = { permission: 'default', requestPermission: () => assert.fail('unexpected background prompt') };
+    let registrations = 0;
+    const { requestForToken } = await load('../../frontend/lib/firebase.ts', {
+        'firebase/app': { getApps: () => [], initializeApp: () => ({}) },
+        'firebase/messaging': { getMessaging: () => ({}), getToken: async () => 'token' },
+    }, {
+        process: { env: { NEXT_PUBLIC_FIREBASE_PROJECT_ID: 'test', NEXT_PUBLIC_FIREBASE_API_KEY: 'test' } },
+        window: {}, Notification: permission,
+        navigator: { serviceWorker: { register: async () => { registrations++; }, ready: Promise.resolve({}) } },
+    });
+    assert.equal(await requestForToken(), null);
+    permission.permission = 'denied';
+    assert.equal(await requestForToken(), null);
+    assert.equal(registrations, 0);
+    permission.permission = 'granted';
+    assert.equal(await requestForToken(), 'token');
+    assert.equal(registrations, 1);
+});

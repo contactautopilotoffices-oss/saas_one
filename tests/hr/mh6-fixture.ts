@@ -7,6 +7,7 @@ export async function installMh6(db: Awaited<ReturnType<typeof database>>) {
     "create table public.asset_categories(id uuid primary key default gen_random_uuid(),code text);insert into public.asset_categories(code) values('IT');create table public.assets(id uuid primary key,organization_id uuid,asset_code text,name text,deleted_at timestamptz,property_id uuid,category_id uuid);",
   );
   await db.exec(readFileSync('supabase/migrations/20261206000006_mh6_exit_workflow.sql', 'utf8'));
+  await db.exec(readFileSync('supabase/migrations/20261216000001_mh6_workspace_summary.sql', 'utf8'));
 }
 export async function exitFixture() {
   const db = await database();

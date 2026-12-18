@@ -1,5 +1,5 @@
 import {cleanText,parseExperienceMonths,parseRupeesMonthly,parseNoticeDays,type Parsed} from './normalize';
-import type {SheetField} from './sheet-fields';
+import type {SheetField,SheetSplits} from './sheet-fields';
 import type {CleanRow} from './parse-sheet';
 
 export type AdditionalFields=Record<string,string|number|boolean|string[]|null>;
@@ -54,6 +54,9 @@ export function collectMappedCells(fields:(SheetField|null)[],line:unknown[]) {
       else issues.push(`Conflicting columns for ${field}: "${previous}" / "${next}". Originals preserved; review before using.`);
     }
   });
+  // Owner 2026-12-15: a Google Form with no separate email question collects only the respondent's address, which is
+  // the candidate's own. With a separate email column, the form account email stays a detail (not the contact).
+  if(!fields.includes('email')&&cleanText(cells.formAccountEmail))cells.email=cells.formAccountEmail;
   return {cells,issues};
 }
 export function ingestionExperience(value:unknown,label:string):Parsed<number> {
@@ -89,4 +92,27 @@ export function ingestionDetails(cells:Partial<Record<SheetField,unknown>>):Addi
   }
   for(const field of ['totalExp','relevantExp'] as const) if(/\+/.test(String(cells[field]??'')))result[`${field}AtLeast`]=true;
   return result;
+}
+
+/**
+ * Owner 2026-12-15: cut split columns into their parts, as extra cells for collectMappedCells. The original cell stays
+ * in the row's raw values. A part that is annual pay ("6.2 LPA") meant for a monthly take-home field goes to the
+ * matching annual CTC field instead, so it is read, not flagged.
+ */
+export function splitColumns(headers:string[],fields:(SheetField|null)[],line:unknown[],splits?:SheetSplits) {
+  if(!splits||!Object.keys(splits).length)return {fields,line};
+  const outFields=[...fields],outLine=[...line];
+  headers.forEach((header,c)=>{
+    const split=splits[header];if(!split)return;
+    outFields[c]=null;
+    const text=cleanText(line[c]);if(!text)return;
+    const at=split.separator?text.indexOf(split.separator):-1;
+    const parts=at<0?[text,null]:[text.slice(0,at).trim()||null,text.slice(at+split.separator.length).trim()||null];
+    split.fields.forEach((field,i)=>{
+      const part=parts[i];if(!field||!part)return;
+      const annual=(field==='currentInhand'||field==='expectedInhand')&&/lpa|lakh|lac\b|ctc|per annum|\d\s*l\b/i.test(part);
+      outFields.push(annual?(field==='currentInhand'?'currentAnnualCtc':'expectedAnnualCtc'):field);outLine.push(part);
+    });
+  });
+  return {fields:outFields,line:outLine};
 }

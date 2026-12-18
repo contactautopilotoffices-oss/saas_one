@@ -6,22 +6,32 @@ import { createAdminClient } from '@/frontend/utils/supabase/admin';
 const ipRateMap = new Map<string, { count: number; resetAt: number }>();
 const MAX_REQUESTS_PER_MIN = 20;
 
-function isRateLimited(ip: string): boolean {
+// Issues this server instance logged in the last 5 minutes. A repeat only bumps the count, without first searching
+// issue_logs (that search has no matching index and took ~1 s, and 9-11 s while the database was overloaded).
+// Counts are approximate across instances; each instance still finds and reuses the row in the database the first time.
+const DEDUPE_MS = 5 * 60 * 1000;
+const recentIssues = new Map<string, { id: string; count: number; until: number }>();
+function rememberIssue(key: string, id: string, count: number) {
+  if (recentIssues.size > 500) for (const [k, v] of recentIssues) if (v.until < Date.now()) recentIssues.delete(k);
+  recentIssues.set(key, { id, count, until: Date.now() + DEDUPE_MS });
+}
+
+function retryAfterSeconds(ip: string): number {
   const now = Date.now();
   const record = ipRateMap.get(ip);
 
   // Clean up expired entry or set initial
-  if (!record || now > record.resetAt) {
+  if (!record || now >= record.resetAt) {
     ipRateMap.set(ip, { count: 1, resetAt: now + 60 * 1000 });
-    return false;
+    return 0;
   }
 
   if (record.count >= MAX_REQUESTS_PER_MIN) {
-    return true;
+    return Math.ceil((record.resetAt - now) / 1000);
   }
 
   record.count += 1;
-  return false;
+  return 0;
 }
 
 /**
@@ -34,10 +44,11 @@ export async function POST(request: NextRequest) {
     const clientIp = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
 
     // Rate Limit Check per IP (Max 20 requests / minute)
-    if (isRateLimited(clientIp)) {
+    const retryAfter = retryAfterSeconds(clientIp);
+    if (retryAfter) {
       return NextResponse.json(
         { error: 'Rate limit exceeded for issue logging' },
-        { status: 429 }
+        { status: 429, headers: { 'Retry-After': String(retryAfter) } }
       );
     }
     let body: any = {};
@@ -82,6 +93,16 @@ export async function POST(request: NextRequest) {
     }
 
     // Check for duplicate errors (same error in last 5 minutes on same page)
+    const dedupeKey = [category, page_route, error_message.slice(0, 500)].join('|');
+    const known = recentIssues.get(dedupeKey);
+    if (known && known.until > Date.now()) {
+      known.count += 1;
+      await adminSupabase
+        .from('issue_logs')
+        .update({ occurrence_count: known.count, last_seen_at: new Date().toISOString() })
+        .eq('id', known.id);
+      return NextResponse.json({ success: true, message: 'Issue count updated', id: known.id });
+    }
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
     const { data: existing } = await adminSupabase
       .from('issue_logs')
@@ -101,6 +122,7 @@ export async function POST(request: NextRequest) {
           last_seen_at: new Date().toISOString(),
         })
         .eq('id', existing.id);
+      rememberIssue(dedupeKey, existing.id, existing.occurrence_count + 1);
 
       return NextResponse.json({
         success: true,
@@ -109,21 +131,12 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Verify foreign keys exist if provided to avoid FK constraint violations
+    // A user id that no longer exists would break the user_id foreign key: the insert below then retries without it,
+    // instead of looking the user up before every insert.
     let validUserId = user_id || null;
-    if (validUserId) {
-      const { data: userExists } = await adminSupabase
-        .from('users')
-        .select('id')
-        .eq('id', validUserId)
-        .maybeSingle();
-      if (!userExists) {
-        validUserId = null;
-      }
-    }
 
     // Insert new issue
-    const { data: issue, error: insertError } = await adminSupabase
+    const insertIssue = () => adminSupabase
       .from('issue_logs')
       .insert({
         category,
@@ -154,8 +167,13 @@ export async function POST(request: NextRequest) {
       })
       .select()
       .single();
+    let { data: issue, error: insertError } = await insertIssue();
+    if (insertError?.code === '23503' && validUserId) {
+      validUserId = null;
+      ({ data: issue, error: insertError } = await insertIssue());
+    }
 
-    if (insertError) {
+    if (insertError || !issue) {
       console.error('[Issue Logs] Insert error:', insertError);
       return NextResponse.json(
         { error: 'Failed to log issue' },
@@ -163,6 +181,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    rememberIssue(dedupeKey, issue.id, 1);
     return NextResponse.json({
       success: true,
       id: issue.id,

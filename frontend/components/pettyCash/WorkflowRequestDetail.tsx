@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonList, SkeletonTiles } from '@/frontend/components/ui/Skeleton';
 import { useCallback, useEffect, useState, useMemo } from 'react';
 import { inr, PC_STATUS_META, PC_PAYMENT_MODES, PC_CATEGORIES } from '@/frontend/lib/pettyCash/roles';
 import { Button } from '@/frontend/components/ui/button';
@@ -6,9 +7,8 @@ import ProofUpload from './ProofUpload';
 import ExpenseForm from './ExpenseForm';
 import ExpenseTable from './ExpenseTable';
 import ReassignmentFields from './ReassignmentFields';
-import { pcFetch, pcJson, pettyCashDate, pettyCashToday, type Context, type Detail, type Upload, type Expense } from './workflowTypes';
+import { departmentNames, isDirectApproval, pcFetch, pcJson, pettyCashDate, pettyCashStampDate, pettyCashToday, type Context, type Detail, type Upload, type Expense } from './workflowTypes';
 import {
-    CheckCircle2,
     Clock,
     CreditCard,
     ArrowLeft,
@@ -16,9 +16,7 @@ import {
     AlertCircle,
     AlertTriangle,
     Building2,
-    User,
     Receipt,
-    Calendar,
     Sparkles,
     ShieldCheck,
     Check,
@@ -27,7 +25,6 @@ import {
     RotateCcw,
     Pencil,
     X,
-    XCircle,
     PlusCircle,
     Info,
     ExternalLink,
@@ -134,6 +131,7 @@ export default function WorkflowRequestDetail({
     const owner = r?.requester_id === context.user_id;
     const canAllocate = r?.workflow_version === 2 && (r.status === 'submitted' || (r.status === 'sent_back' && r.sent_back_stage === 'approval')) && r.assigned_allocator_id === context.user_id && !owner;
     const canApprove = r?.workflow_version === 2 && r.status === 'pending_approval' && r?.assigned_approver_id === context.user_id && !owner;
+    const direct = isDirectApproval(r); // one person allocates and approves in one step
     const finance = (context.caps.canDisburse || context.caps.isAdmin) && r && !owner;
     const isWalletHolder = (context.wallet?.balance ?? 0) > 0 || (context.wallet?.received ?? 0) > 0;
     const canManageExpenses = (owner || finance || context.caps.isAdmin || isWalletHolder || (detail?.expenses || []).some(entry => entry.requester_id === context.user_id)) && r?.status !== 'closed';
@@ -143,7 +141,7 @@ export default function WorkflowRequestDetail({
     const nothingSpent = !(detail?.expenses || []).some(entry => entry.review_status !== 'withdrawn');
 
     const actions: { key: string; label: string; primary?: boolean; danger?: boolean }[] = [];
-    if (canAllocate) actions.push({ key: 'allocate', label: r?.status === 'sent_back' ? 'Reallocate Cash' : 'Allocate Cash', primary: true });
+    if (canAllocate) actions.push({ key: 'allocate', label: direct ? 'Allocate & Approve' : r?.status === 'sent_back' ? 'Reallocate Cash' : 'Allocate Cash', primary: true });
     if (canApprove) actions.push({ key: 'approve', label: 'Approve Allocation', primary: true });
     if (canAllocate || canApprove) {
         actions.push({ key: 'send_back', label: 'Send Back' }, { key: 'reject', label: 'Reject', danger: true });
@@ -182,12 +180,24 @@ export default function WorkflowRequestDetail({
     const status = r?.status || 'draft';
     const isSpecialStatus = ['rejected', 'sent_back', 'cancelled'].includes(status);
 
+    // Date + amount for a stage, e.g. "05 Nov 2026 · ₹15,000"; "Pending" until it happens.
+    const stageMeta = (at?: string | null, amount?: number | null) => {
+        const parts = [at ? pettyCashStampDate(at) : '', amount ? inr(amount) : ''].filter(Boolean);
+        return parts.length ? parts.join(' · ') : 'Pending';
+    };
+    // Disbursed: the payment date accounts entered, plus the day they marked it paid when that differs.
+    const paidOn = r?.payment_date ? pettyCashDate(r.payment_date) : r?.paid_at ? pettyCashStampDate(r.paid_at) : '';
+    const markedOn = r?.paid_at ? pettyCashStampDate(r.paid_at) : '';
+    const disbursedMeta = paidOn
+        ? [`Paid ${paidOn}`, markedOn && markedOn !== paidOn ? `marked ${markedOn}` : '', r?.paid_mode || ''].filter(Boolean).join(' · ')
+        : 'Pending';
+
     const stages = [
         {
             id: 'requested',
             title: '1. Submitted',
             actorName: r?.requester?.full_name || 'Requester',
-            meta: pettyCashDate(r?.created_at),
+            meta: r?.created_at ? `Requested ${pettyCashStampDate(r.created_at)}` : 'Pending',
             isDone: status !== 'draft',
             isActive: status === 'draft',
             isFailed: status === 'cancelled',
@@ -197,7 +207,7 @@ export default function WorkflowRequestDetail({
             id: 'allocated',
             title: '2. Allocated',
             actorName: r?.assigned_allocator?.full_name || 'Allocator',
-            meta: r?.allocated_amount ? inr(r.allocated_amount) : 'Pending',
+            meta: stageMeta(r?.allocated_at, r?.allocated_amount),
             isDone: ['pending_approval', 'approved', 'paid', 'settlement_submitted', 'closed'].includes(status),
             isActive: status === 'submitted',
             isFailed: status === 'rejected' || (status === 'sent_back' && !r?.allocated_amount),
@@ -207,7 +217,7 @@ export default function WorkflowRequestDetail({
             id: 'approved',
             title: '3. Approved',
             actorName: r?.assigned_approver?.full_name || 'Approver',
-            meta: r?.approved_amount ? inr(r.approved_amount) : 'Pending',
+            meta: stageMeta(r?.approved_at, r?.approved_amount),
             isDone: ['approved', 'paid', 'settlement_submitted', 'closed'].includes(status),
             isActive: status === 'pending_approval',
             isFailed: status === 'rejected',
@@ -217,7 +227,7 @@ export default function WorkflowRequestDetail({
             id: 'disbursed',
             title: '4. Disbursed',
             actorName: 'Treasury / Finance',
-            meta: r?.payment_date ? pettyCashDate(r.payment_date) : r?.paid_mode || 'Pending',
+            meta: disbursedMeta,
             isDone: ['paid', 'settlement_submitted', 'closed'].includes(status),
             isActive: status === 'approved',
             isFailed: false,
@@ -237,26 +247,45 @@ export default function WorkflowRequestDetail({
 
     return (
         <div className="space-y-6">
-            {/* Top Navigation & Request Header Card */}
-            <div className="pc-panel flex flex-wrap items-center justify-between gap-4 p-5 sm:p-6 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm">
-                <div className="flex items-center gap-3.5">
+            {/* Request header (mockup layout) */}
+            <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
                     <button
                         type="button"
                         onClick={onClose}
                         aria-label="Back to petty cash list"
-                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#30363d] bg-white dark:bg-[#21262d] text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#30363d] font-bold text-xs shadow-xs transition-all cursor-pointer"
+                        className="pc-tlink !px-0 !text-sm inline-flex items-center gap-1 cursor-pointer"
                     >
-                        <ArrowLeft size={16} />
+                        <ArrowLeft size={15} />
                         <span>Back</span>
                     </button>
-                    <div className="h-7 w-px bg-slate-200 dark:bg-slate-800" />
-                    <div className="pc-icon-tile w-11 h-11 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shadow-sm shrink-0">
-                        <Building2 size={20} />
+                    <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            aria-label="Refresh request"
+                            title="Refresh request"
+                            disabled={busy || uploading}
+                            onClick={() => { void refresh(); }}
+                            className="pc-icon-btn"
+                        >
+                            <RefreshCw size={15} className={busy ? 'animate-spin' : ''} />
+                        </button>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            aria-label="Close request view"
+                            title="Close and return to requests list"
+                            className="pc-icon-btn"
+                        >
+                            <X size={17} />
+                        </button>
                     </div>
-                    <div>
+                </div>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2.5">
-                            <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-                                {r?.request_no || 'Petty cash request'}
+                            <h1 className="!text-[26px] break-words">
+                                {r?.purpose || r?.request_no || 'Petty cash request'}
                             </h1>
                             {r?.status && (
                                 <span className="pc-status" data-status={r.status}>
@@ -264,53 +293,23 @@ export default function WorkflowRequestDetail({
                                 </span>
                             )}
                             {r?.workflow_version === 1 && (
-                                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-                                    Legacy v1
-                                </span>
+                                <span className="pc-status" data-status="sent_back">Legacy v1</span>
                             )}
                         </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 mt-1">
-                            <span className="font-bold text-slate-700 dark:text-slate-300">{r?.property?.name || 'Assigned Property'}</span>
-                            {r?.property?.code && (
-                                <span className="text-[10px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                                    {r.property.code}
-                                </span>
-                            )}
-                            <span>•</span>
-                            <User size={13} className="text-slate-400" />
-                            <span>Requested by <strong>{r?.requester?.full_name || r?.requester?.email || 'Requester'}</strong></span>
-                            {r?.created_at && (
-                                <>
-                                    <span>•</span>
-                                    <Calendar size={13} className="text-slate-400" />
-                                    <span>{pettyCashDate(r.created_at)}</span>
-                                </>
-                            )}
+                        <p className="mt-1 text-sm text-text-secondary flex flex-wrap items-center gap-x-1.5">
+                            {r?.request_no && <><span className="pc-mono">{r.request_no}</span><span>·</span></>}
+                            <span>{r?.property?.name || 'Assigned Property'}{r?.property?.code ? ` (${r.property.code})` : ''}</span>
+                            <span>·</span>
+                            <span>Requested by <strong className="font-semibold text-text-primary">{r?.requester?.full_name || r?.requester?.email || 'Requester'}</strong></span>
+                            {r?.created_at && <><span>·</span><span>{pettyCashStampDate(r.created_at)}</span></>}
                         </p>
                     </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <Button
-                        variant="solid"
-                        size="icon"
-                        aria-label="Refresh request"
-                        title="Refresh request"
-                        disabled={busy || uploading}
-                        onClick={() => { void refresh(); }}
-                        className="rounded-xl border border-slate-200 dark:border-[#30363d] hover:bg-slate-100 dark:hover:bg-[#21262d]"
-                    >
-                        <RefreshCw size={15} className={busy ? 'animate-spin' : ''} />
-                    </Button>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        aria-label="Close request view"
-                        title="Close and return to requests list"
-                        className="flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 dark:border-[#30363d] text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#21262d] transition-colors cursor-pointer"
-                    >
-                        <X size={18} />
-                    </button>
+                    {r && (
+                        <div className="text-right">
+                            <p className="text-xs text-text-secondary">Requested</p>
+                            <p className="text-[26px] leading-tight font-bold tabular-nums text-text-primary">{inr(requestedAmt)}</p>
+                        </div>
+                    )}
                 </div>
             </div>
 
@@ -323,304 +322,150 @@ export default function WorkflowRequestDetail({
 
             {!detail ? (
                 !error && (
-                    <div role="status" className="p-12 text-center text-sm text-slate-500 flex flex-col items-center justify-center gap-3 bg-white dark:bg-[#161b22] rounded-3xl border border-slate-100 dark:border-[#30363d] shadow-sm">
-                        <Clock className="animate-spin text-primary" size={28} />
-                        <span className="font-semibold text-slate-700 dark:text-slate-300">Loading request lifecycle…</span>
+                    <div className="space-y-6">
+                        <SkeletonTiles count={5} className="lg:grid-cols-5" />
+                        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] items-start">
+                            <div className="pc-panel overflow-hidden"><SkeletonList rows={4} columns={2} label="Loading request lifecycle…" /></div>
+                            <div className="pc-panel overflow-hidden"><SkeletonList rows={5} columns={1} label="Loading stages…" /></div>
+                        </div>
                     </div>
                 )
             ) : (
                 <div className="space-y-6">
 
-                    {/* Milestone Pipeline Stepper */}
-                    <div className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
-                            <div>
-                                <span className="text-[11px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
-                                    <Sparkles size={14} className="text-primary" /> Lifecycle Pipeline
-                                </span>
-                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                                    5-stage audit and approval workflow from submission to reconciliation
+                    {/* Next step banner */}
+                    <div className={`px-5 py-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 transition-all ${
+                        (status === 'paid' && currentBalance > 0) || status === 'closed'
+                            ? 'bg-[#ECFDF5] border-[#6EE7B7] text-[#064E3B] dark:bg-emerald-950/25 dark:border-emerald-900/50 dark:text-emerald-100'
+                            : status === 'rejected' || status === 'sent_back'
+                            ? 'bg-[#FFF1F2] border-[#FDA4AF] text-[#881337] dark:bg-red-950/25 dark:border-red-900/50 dark:text-red-100'
+                            : 'bg-[#FFFBEB] border-[#FCD34D] text-[#78350F] dark:bg-slate-800/50 dark:border-slate-800 dark:text-slate-200'
+                    }`}>
+                        <div className="flex items-start sm:items-center gap-3">
+                            <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                                status === 'paid' && currentBalance > 0
+                                    ? 'bg-emerald-500 text-white shadow-sm'
+                                    : 'bg-primary text-white shadow-sm'
+                            }`}>
+                                {status === 'paid' && currentBalance > 0 ? <Wallet size={18} /> : <Info size={18} />}
+                            </div>
+                            <div className="space-y-0.5">
+                                <div className="flex items-center gap-2">
+                                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-mono">
+                                        {status === 'paid' ? (currentBalance > 0 ? 'Active Float' : 'Spent & Reconciling') : status.replace('_', ' ').toUpperCase()}
+                                    </span>
+                                    <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                        {status === 'submitted' && `Waiting for ${r?.assigned_allocator?.full_name || 'Allocator'} ${direct ? 'to allocate and approve' : 'to assign limit'}`}
+                                        {status === 'pending_approval' && `Waiting for ${r?.assigned_approver?.full_name || 'Approver'} to approve ${inr(r?.allocated_amount)}`}
+                                        {status === 'approved' && 'Sanctioned · Waiting for Disbursal'}
+                                        {status === 'paid' && currentBalance > 0 && `${inr(currentBalance)} Remaining to Spend`}
+                                        {status === 'paid' && currentBalance <= 0 && 'Float Fully Spent · Ready for Reconciliation'}
+                                        {status === 'settlement_submitted' && 'Settlement Submitted · In Audit'}
+                                        {status === 'closed' && 'Settled & Closed'}
+                                        {status === 'sent_back' && (r?.sent_back_stage === 'approval' ? `Sent Back to Allocator (${r?.assigned_allocator?.full_name || 'Allocator'})` : 'Action Required: Revision Requested')}
+                                        {status === 'rejected' && 'Request Declined'}
+                                    </span>
+                                </div>
+                                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                                    {status === 'submitted' && (
+                                        <>Request submitted for <strong>{inr(requestedAmt)}</strong>. {direct ? 'The amount is allocated and approved in one step.' : 'Allocator will review and assign approved budget limit.'}</>
+                                    )}
+                                    {status === 'pending_approval' && (
+                                        <>Allocated at <strong>{inr(r?.allocated_amount)}</strong>. Awaiting final approval before funds can be released.</>
+                                    )}
+                                    {status === 'approved' && (
+                                        <>Sanctioned for <strong>{inr(approvedAmt || requestedAmt)}</strong>. Treasury / Accounts team must record payment and disburse funds.</>
+                                    )}
+                                    {status === 'paid' && currentBalance > 0 && (
+                                        <>Advance disbursed in <strong>{r?.paid_mode || 'Cash'}</strong> on {pettyCashDate(r?.payment_date || r?.paid_at)}. Requester can record daily expenses and upload receipts below.</>
+                                    )}
+                                    {status === 'paid' && currentBalance <= 0 && (
+                                        <>All allocated funds have been spent. Requester can now submit reconciliation for finance audit review.</>
+                                    )}
+                                    {status === 'settlement_submitted' && (
+                                        <>Requester has submitted expense reconciliation. Finance team must audit the bills and close the request.</>
+                                    )}
+                                    {status === 'closed' && (
+                                        <>All expenses have been reviewed, receipts audited, and the request lifecycle is complete.</>
+                                    )}
+                                    {status === 'sent_back' && (
+                                        <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                                            Remarks: &ldquo;{r?.approval_remarks || r?.remarks || 'Please revise purpose/amount'}&rdquo;
+                                        </span>
+                                    )}
+                                    {status === 'rejected' && (
+                                        <span className="text-red-600 dark:text-red-400 font-semibold">
+                                            Remarks: &ldquo;{r?.approval_remarks || r?.remarks || 'Declined'}&rdquo;
+                                        </span>
+                                    )}
                                 </p>
                             </div>
-                            <div className="flex items-center gap-2">
-                                <span className="text-xs font-bold px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
-                                    {isSpecialStatus
-                                        ? PC_STATUS_META[status]?.label
-                                        : `Stage ${stages.findIndex(s => s.isActive || (!s.isDone && s.id !== 'settled')) + 1} of 5 · ${PC_STATUS_META[status]?.label || status}`}
-                                </span>
-                            </div>
                         </div>
 
-                        {/* Stepper Chain */}
-                        <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-                            {stages.map((stage, idx) => {
-                                const isCurrent = stage.isActive;
-                                const isDone = stage.isDone;
-                                const isFailed = stage.isFailed;
-
-                                return (
-                                    <div
-                                        key={stage.id}
-                                        className={`relative p-4 rounded-2xl border transition-all flex flex-col justify-between ${
-                                            isDone
-                                                ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-300/80 dark:border-emerald-800/60 shadow-xs'
-                                                : isCurrent
-                                                ? 'bg-blue-50/70 dark:bg-blue-950/30 border-blue-400 dark:border-blue-600 shadow-md ring-2 ring-primary/20'
-                                                : isFailed
-                                                ? 'bg-red-50/40 dark:bg-red-950/20 border-red-300 dark:border-red-900/50'
-                                                : 'bg-slate-50/50 dark:bg-[#1c2128]/40 border-slate-200/80 dark:border-[#30363d]'
-                                        }`}
-                                    >
-                                        <div>
-                                            <div className="flex items-center justify-between gap-1 mb-2.5">
-                                                <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                                                    isDone
-                                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                                        : isCurrent
-                                                        ? 'bg-primary/15 text-primary dark:text-blue-300 font-bold'
-                                                        : isFailed
-                                                        ? 'bg-red-500/15 text-red-700 dark:text-red-300'
-                                                        : 'bg-slate-200/60 dark:bg-slate-800 text-slate-500'
-                                                }`}>
-                                                    Step {idx + 1}
-                                                </span>
-
-                                                {isDone && (
-                                                    <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                                                        <CheckCircle2 size={15} className="text-emerald-500" />
-                                                    </span>
-                                                )}
-                                                {isCurrent && (
-                                                    <span className="flex items-center gap-1.5 text-[11px] font-bold text-primary">
-                                                        <span className="relative flex h-2 w-2">
-                                                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
-                                                            <span className="relative inline-flex rounded-full h-2 w-2 bg-primary"></span>
-                                                        </span>
-                                                        Active
-                                                    </span>
-                                                )}
-                                                {isFailed && <XCircle size={15} className="text-red-500" />}
-                                            </div>
-
-                                            <h4 className="text-sm font-black text-slate-900 dark:text-white leading-tight">
-                                                {stage.title}
-                                            </h4>
-
-                                            <p className={`text-xs mt-1.5 font-semibold break-words ${isDone || isCurrent ? 'text-slate-800 dark:text-slate-200' : 'text-slate-400 dark:text-slate-500'}`}>
-                                                {stage.actorName}
-                                            </p>
-                                        </div>
-
-                                        <div className="mt-3.5 pt-2.5 border-t border-slate-200/60 dark:border-slate-800/80">
-                                            <div className={`text-[11px] font-bold ${
-                                                isDone
-                                                    ? 'text-emerald-700 dark:text-emerald-400'
-                                                    : isCurrent
-                                                    ? 'text-primary dark:text-blue-400'
-                                                    : 'text-slate-400 dark:text-slate-500'
-                                            }`}>
-                                                {stage.meta}
-                                            </div>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-
-                        {/* Contextual Next Step Guidance Banner */}
-                        <div className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 transition-all ${
-                            status === 'paid' && currentBalance > 0
-                                ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-900/50 text-emerald-950 dark:text-emerald-100'
-                                : status === 'rejected' || status === 'sent_back'
-                                ? 'bg-red-50/70 dark:bg-red-950/25 border-red-200 dark:border-red-900/50 text-red-950 dark:text-red-100'
-                                : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200'
-                        }`}>
-                            <div className="flex items-start sm:items-center gap-3">
-                                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                                    status === 'paid' && currentBalance > 0
-                                        ? 'bg-emerald-500 text-white shadow-sm'
-                                        : 'bg-primary text-white shadow-sm'
-                                }`}>
-                                    {status === 'paid' && currentBalance > 0 ? <Wallet size={18} /> : <Info size={18} />}
-                                </div>
-                                <div className="space-y-0.5">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-mono">
-                                            {status === 'paid' ? (currentBalance > 0 ? 'Active Float' : 'Spent & Reconciling') : status.replace('_', ' ').toUpperCase()}
-                                        </span>
-                                        <span className="text-xs font-bold text-slate-900 dark:text-white">
-                                            {status === 'submitted' && `Waiting for ${r?.assigned_allocator?.full_name || 'Allocator'} to assign limit`}
-                                            {status === 'pending_approval' && `Waiting for ${r?.assigned_approver?.full_name || 'Approver'} to approve ${inr(r?.allocated_amount)}`}
-                                            {status === 'approved' && 'Sanctioned · Waiting for Disbursal'}
-                                            {status === 'paid' && currentBalance > 0 && `${inr(currentBalance)} Remaining to Spend`}
-                                            {status === 'paid' && currentBalance <= 0 && 'Float Fully Spent · Ready for Reconciliation'}
-                                            {status === 'settlement_submitted' && 'Settlement Submitted · In Audit'}
-                                            {status === 'closed' && 'Settled & Closed'}
-                                            {status === 'sent_back' && (r?.sent_back_stage === 'approval' ? `Sent Back to Allocator (${r?.assigned_allocator?.full_name || 'Allocator'})` : 'Action Required: Revision Requested')}
-                                            {status === 'rejected' && 'Request Declined'}
-                                        </span>
-                                    </div>
-                                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                                        {status === 'submitted' && (
-                                            <>Request submitted for <strong>{inr(requestedAmt)}</strong>. Allocator will review and assign approved budget limit.</>
-                                        )}
-                                        {status === 'pending_approval' && (
-                                            <>Allocated at <strong>{inr(r?.allocated_amount)}</strong>. Awaiting final approval before funds can be released.</>
-                                        )}
-                                        {status === 'approved' && (
-                                            <>Sanctioned for <strong>{inr(approvedAmt || requestedAmt)}</strong>. Treasury / Accounts team must record payment and disburse funds.</>
-                                        )}
-                                        {status === 'paid' && currentBalance > 0 && (
-                                            <>Advance disbursed in <strong>{r?.paid_mode || 'Cash'}</strong> on {pettyCashDate(r?.payment_date || r?.paid_at)}. Requester can record daily expenses and upload receipts below.</>
-                                        )}
-                                        {status === 'paid' && currentBalance <= 0 && (
-                                            <>All allocated funds have been spent. Requester can now submit reconciliation for finance audit review.</>
-                                        )}
-                                        {status === 'settlement_submitted' && (
-                                            <>Requester has submitted expense reconciliation. Finance team must audit the bills and close the request.</>
-                                        )}
-                                        {status === 'closed' && (
-                                            <>All expenses have been reviewed, receipts audited, and the request lifecycle is complete.</>
-                                        )}
-                                        {status === 'sent_back' && (
-                                            <span className="text-amber-600 dark:text-amber-400 font-semibold">
-                                                Remarks: &ldquo;{r?.approval_remarks || r?.remarks || 'Please revise purpose/amount'}&rdquo;
-                                            </span>
-                                        )}
-                                        {status === 'rejected' && (
-                                            <span className="text-red-600 dark:text-red-400 font-semibold">
-                                                Remarks: &ldquo;{r?.approval_remarks || r?.remarks || 'Declined'}&rdquo;
-                                            </span>
-                                        )}
-                                    </p>
-                                </div>
-                            </div>
-
-                            {(owner || isWalletHolder) && r?.workflow_version === 2 && ['paid', 'settlement_submitted'].includes(r.status) && !cancelPending && currentBalance > 0 && (
-                                <button
-                                    type="button"
-                                    disabled={busy || missingCredit}
-                                    onClick={() => setExpense(true)}
-                                    className="shrink-0 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
-                                >
-                                    <PlusCircle size={15} />
-                                    <span>Record Expense</span>
-                                </button>
-                            )}
-                        </div>
+                        {(owner || isWalletHolder) && r?.workflow_version === 2 && ['paid', 'settlement_submitted'].includes(r.status) && !cancelPending && currentBalance > 0 && (
+                            <button
+                                type="button"
+                                disabled={busy || missingCredit}
+                                onClick={() => setExpense(true)}
+                                className="shrink-0 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                                <PlusCircle size={15} />
+                                <span>Record Expense</span>
+                            </button>
+                        )}
                     </div>
 
-                    {/* Financial KPI Summary Cards */}
+
+                    {/* Money tiles */}
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                        <div className="p-4 rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm">
-                            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 block mb-1">
-                                Requested
-                            </span>
-                            <strong className="block text-xl font-black text-slate-900 dark:text-white tabular-nums">
-                                {inr(requestedAmt)}
-                            </strong>
-                            <span className="text-[11px] text-slate-400 mt-1 block">Initial estimate</span>
+                        <div className="pc-panel pc-tile">
+                            <p className="pc-tile-l">Requested</p>
+                            <p className="pc-tile-v">{inr(requestedAmt)}</p>
+                            <p className="pc-tile-s">Initial estimate</p>
                         </div>
-
-                        <div className="p-4 rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm">
-                            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 block mb-1">
-                                Sanctioned
-                            </span>
-                            <strong className="block text-xl font-black text-slate-900 dark:text-white tabular-nums">
-                                {inr(approvedAmt || requestedAmt)}
-                            </strong>
-                            <span className="text-[11px] text-slate-400 mt-1 block">
-                                {r?.approved_amount ? 'Approved limit' : r?.allocated_amount ? 'Allocated limit' : 'Under review'}
-                            </span>
+                        <div className="pc-panel pc-tile">
+                            <p className="pc-tile-l">Sanctioned</p>
+                            <p className="pc-tile-v">{inr(approvedAmt || requestedAmt)}</p>
+                            <p className="pc-tile-s">{r?.approved_amount ? 'Approved limit' : r?.allocated_amount ? 'Allocated limit' : 'Under review'}</p>
                         </div>
-
-                        <div className="p-4 rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm">
-                            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 block mb-1">
-                                Disbursed
-                            </span>
-                            <strong className="block text-xl font-black text-slate-900 dark:text-white tabular-nums">
-                                {inr(paidAmt)}
-                            </strong>
-                            <span className="text-[11px] text-slate-400 mt-1 block truncate">
-                                {r?.paid_mode ? `${r.paid_mode} • ${pettyCashDate(r.payment_date || r.paid_at)}` : 'Pending payment'}
-                            </span>
+                        <div className="pc-panel pc-tile">
+                            <p className="pc-tile-l">Disbursed</p>
+                            <p className="pc-tile-v">{inr(paidAmt)}</p>
+                            <p className="pc-tile-s truncate">{r?.paid_mode ? `${r.paid_mode} • ${pettyCashDate(r.payment_date || r.paid_at)}` : 'Pending payment'}</p>
                         </div>
-
-                        <div className="p-4 rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm">
-                            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 block mb-1">
-                                Spent
-                            </span>
-                            <strong className="block text-xl font-black text-sky-600 dark:text-sky-400 tabular-nums">
-                                {inr(spentAmt)}
-                            </strong>
-                            <span className="text-[11px] text-slate-400 mt-1 block">
-                                {paidAmt > 0 ? `${percentSpent}% utilized` : 'No expenses yet'}
-                            </span>
+                        <div className="pc-panel pc-tile">
+                            <p className="pc-tile-l">Spent</p>
+                            <p className="pc-tile-v">{inr(spentAmt)}</p>
+                            <p className="pc-tile-s">{paidAmt > 0 ? `${percentSpent}% utilized` : 'No expenses yet'}</p>
                         </div>
-
-                        <div className="p-4 rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm">
-                            <div className="flex items-center justify-between mb-1">
-                                <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
-                                    Remaining Float
-                                </span>
-                                {currentBalance > 0 && (
-                                    <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                                        Ready
-                                    </span>
-                                )}
-                            </div>
-                            <strong className={`block text-xl font-black tabular-nums ${currentBalance > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
-                                {inr(currentBalance)}
-                            </strong>
-                            {paidAmt > 0 ? (
-                                <div className="mt-2 space-y-1">
-                                    <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                                        <div
-                                            className="bg-primary h-full rounded-full transition-all"
-                                            style={{ width: `${percentSpent}%` }}
-                                        />
-                                    </div>
-                                    <span className="text-[10px] text-slate-400 block font-medium">
-                                        Spent: {inr(spentAmt)} ({percentSpent}%)
-                                    </span>
-                                </div>
-                            ) : detail.requester_wallet ? (
-                                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1 block">
-                                    User wallet now:{' '}
-                                    <strong className={detail.requester_wallet.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}>
-                                        {inr(detail.requester_wallet.balance)}
-                                    </strong>
-                                </span>
-                            ) : null}
+                        <div className="pc-panel pc-tile pc-tile-hero">
+                            <p className="pc-tile-l">Remaining Float</p>
+                            <p className="pc-tile-v">{inr(currentBalance)}</p>
+                            <p className="pc-tile-s">
+                                {paidAmt > 0
+                                    ? `Spent: ${inr(spentAmt)} (${percentSpent}%)`
+                                    : detail.requester_wallet
+                                    ? `User wallet now: ${inr(detail.requester_wallet.balance)}`
+                                    : 'Paid − spent − returned'}
+                            </p>
                         </div>
                     </div>
 
-                    {/* Purpose Statement & Details */}
-                    <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] space-y-2">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 block">
-                            Purpose & Justification
-                        </span>
-                        <p className="text-sm font-medium text-slate-800 dark:text-slate-200 leading-relaxed">
-                            {r?.purpose || 'No purpose description provided.'}
-                        </p>
-                        <div className="flex flex-wrap gap-2 pt-1 text-xs">
-                            {r?.category && (
-                                <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold">
-                                    Category: {r.category}
-                                </span>
-                            )}
-                            {r?.department && (
-                                <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold">
-                                    Dept: {r.department}
-                                </span>
-                            )}
-                            {r?.payment_ref && (
-                                <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-semibold">
-                                    Payment Ref: {r.payment_ref}
-                                </span>
-                            )}
-                        </div>
-                    </div>
+                    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] items-start">
+                    <div className="min-w-0 space-y-6">
+                    {/* Details */}
+                    <section className="pc-panel overflow-hidden">
+                        <div className="pc-list-head"><h2>Details</h2></div>
+                        <dl className="grid grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[170px_minmax(0,1fr)] gap-x-4 sm:gap-x-6 gap-y-2.5 px-5 py-4 text-sm">
+                            <dt className="text-text-secondary">Purpose</dt>
+                            <dd className="break-words">{r?.purpose || 'No purpose description provided.'}</dd>
+                            {r?.category && <><dt className="text-text-secondary">Category</dt><dd>{r.category}</dd></>}
+                            {r?.department && <><dt className="text-text-secondary">Department</dt><dd>{r.department}</dd></>}
+                            {r?.assigned_allocator?.full_name && <><dt className="text-text-secondary">{direct ? 'Allocates & approves' : 'Allocator'}</dt><dd>{r.assigned_allocator.full_name}</dd></>}
+                            {!direct && r?.assigned_approver?.full_name && <><dt className="text-text-secondary">Approver</dt><dd>{r.assigned_approver.full_name}</dd></>}
+                            {r?.payment_ref && <><dt className="text-text-secondary">Payment Ref</dt><dd className="pc-mono break-all">{r.payment_ref}</dd></>}
+                        </dl>
+                    </section>
 
                     {missingCredit && (
                         <div role="alert" className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 text-amber-800 dark:text-amber-200 text-xs font-semibold flex items-center gap-2">
@@ -683,7 +528,7 @@ export default function WorkflowRequestDetail({
                     {/* Action Form (when action is selected) */}
                     {action && (
                         <form
-                            className="space-y-4 border border-slate-200 dark:border-[#30363d] rounded-2xl p-5 bg-slate-50/60 dark:bg-[#161b22]/70 shadow-sm"
+                            className="pc-panel space-y-4 p-5"
                             onSubmit={async event => {
                                 event.preventDefault();
                                 setBusy(true);
@@ -710,6 +555,7 @@ export default function WorkflowRequestDetail({
                                     body.amount_requested = form.get('amount');
                                     body.purpose = form.get('purpose');
                                     body.property_id = form.get('property_id') || context.properties[0]?.id;
+                                    body.department = form.get('department');
                                 }
                                 if (action === 'reassign') {
                                     body.reassign_allocator_id = form.get('reassign_allocator_id');
@@ -801,6 +647,15 @@ export default function WorkflowRequestDetail({
                                         <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Purpose</span>
                                         <textarea name="purpose" className="pc-input mt-1" defaultValue={r?.purpose} required />
                                     </label>
+                                    <label className="block">
+                                        <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Department</span>
+                                        <select aria-label="Department" name="department" className="pc-input mt-1" required defaultValue={r?.department || ''}>
+                                            <option value="">Select department</option>
+                                            {departmentNames(context.departments, r?.department).map(name => (
+                                                <option key={name} value={name}>{name}</option>
+                                            ))}
+                                        </select>
+                                    </label>
                                     {context.properties.length === 1 ? (
                                         <p className="text-xs font-medium text-slate-600 dark:text-slate-400">Property: <strong>{context.properties[0].name}</strong></p>
                                     ) : (
@@ -819,7 +674,13 @@ export default function WorkflowRequestDetail({
                             )}
 
                             {action === 'reassign' && (
-                                <ReassignmentFields org={context.organization_id} propertyId={r!.property_id} requesterId={r!.requester_id} />
+                                <ReassignmentFields org={context.organization_id} propertyId={r!.property_id} requesterId={r!.requester_id} department={r!.department || ''} departments={context.departments} />
+                            )}
+
+                            {action === 'allocate' && direct && (
+                                <p className="text-sm text-slate-600 dark:text-slate-300">
+                                    You hold both roles for this request, so confirming allocates and approves this amount. It then goes to Accounts for payment.
+                                </p>
                             )}
 
                             {action === 'approve' && (
@@ -932,13 +793,36 @@ export default function WorkflowRequestDetail({
                         </form>
                     )}
 
+                    </div>
+                    {/* Stages */}
+                    <aside className="pc-panel p-5 lg:sticky lg:top-4" aria-label="Stages">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                            <h2 className="!text-[17px]">Stages</h2>
+                            <span className="text-xs text-text-secondary">
+                                {isSpecialStatus
+                                    ? PC_STATUS_META[status]?.label
+                                    : `Stage ${stages.findIndex(s => s.isActive || (!s.isDone && s.id !== 'settled')) + 1} of 5 · ${PC_STATUS_META[status]?.label || status}`}
+                            </span>
+                        </div>
+                        <ol className="pc-steps">
+                            {stages.map(stage => (
+                                <li key={stage.id} data-state={stage.isFailed ? 'failed' : stage.isDone ? 'done' : stage.isActive ? 'current' : 'todo'}>
+                                    <span className="pc-dot" aria-hidden="true">{stage.isFailed ? '✕' : stage.isDone ? '✓' : stage.isActive ? '•' : '·'}</span>
+                                    <div className="pc-step-t">{stage.title}{stage.isActive && <span className="pc-step-tag">Active</span>}</div>
+                                    <div className="pc-step-m">{stage.actorName}{stage.meta ? ` · ${stage.meta}` : ''}</div>
+                                </li>
+                            ))}
+                        </ol>
+                    </aside>
+                    </div>
+
                     {/* Expense Entry Form */}
                     {(expense || correction) && (
-                        <div className="p-5 rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200 dark:border-[#30363d] shadow-sm space-y-3">
+                        <div className="pc-panel p-5 space-y-3">
                             <div className="flex items-center justify-between">
                                 <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
                                     <Sparkles size={16} className="text-primary" />
-                                    {correction ? 'Correct Existing Expense' : 'Record Expense with Vision AI Verification'}
+                                    {correction?.bill_pending ? 'Add Bill to Expense' : correction ? 'Correct Existing Expense' : 'Record Expense with Vision AI Verification'}
                                 </h3>
                                 <button
                                     type="button"
@@ -956,7 +840,7 @@ export default function WorkflowRequestDetail({
                                 correction={correction}
                                 existingExpenses={detail.expenses}
                                 proofThreshold={context.properties.find(p => p.id === r?.property_id)?.petty_cash_proof_threshold ?? 500}
-                                requestDate={r?.created_at ? new Date(r.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : undefined}
+                                allowBillPending={!!context.properties.find(p => p.id === r?.property_id)?.petty_cash_allow_bill_pending}
                                 onSaved={() => { void changed(); }}
                             />
                         </div>
@@ -1063,7 +947,9 @@ export default function WorkflowRequestDetail({
 
                     {/* Expenses and Bills Section */}
                     {(() => {
-                        const reqExpenses = detail.expenses || [];
+                        // A withdrawn expense no longer counts: leave it out of the list, the count, the Op/Client totals and the export.
+                        // It stays in the database and in the request's activity history.
+                        const reqExpenses = (detail.expenses || []).filter(e => e.review_status !== 'withdrawn');
                         const opTotal = reqExpenses.filter(e => (e.spend_mode || 'Operation') === 'Operation').reduce((s, e) => s + Number(e.amount || 0), 0);
                         const clientTotal = reqExpenses.filter(e => e.spend_mode === 'Client').reduce((s, e) => s + Number(e.amount || 0), 0);
                         const filtered = reqExpenses.filter(e => requestModeFilter === 'all' || (e.spend_mode || 'Operation') === requestModeFilter);
@@ -1074,7 +960,7 @@ export default function WorkflowRequestDetail({
                             documents: entry.documents && entry.documents.length > 0 ? entry.documents : (detail.documents || []).filter(d => d.expense_id === entry.id)
                         }));
                         return (
-                            <div className="space-y-3 pt-2">
+                            <section className="pc-panel p-5 space-y-3">
                                 <div className="flex flex-wrap justify-between items-center gap-3">
                                     <div>
                                         <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
@@ -1162,6 +1048,7 @@ export default function WorkflowRequestDetail({
                                         setEditDescription(entry.description);
                                     } : undefined}
                                     onCorrect={(owner || isWalletHolder) ? entry => { setCorrection(entry); setExpense(false); } : undefined}
+                                    onAddBill={(owner || isWalletHolder) ? entry => { setCorrection(entry); setExpense(false); } : undefined}
                                     onWithdraw={canManageExpenses ? async entry => {
                                         const isPending = entry.review_status === 'pending';
                                         const confirmText = isPending
@@ -1232,12 +1119,12 @@ export default function WorkflowRequestDetail({
                                 </div>
                             </div>
                         )}
-                    </div>
+                    </section>
                     );
                     })()}
 
                     {/* Activity Audit Timeline */}
-                    <div className="space-y-3 pt-3">
+                    <section className="pc-panel p-5 space-y-3">
                         <h3 className="font-bold text-base text-slate-900 dark:text-white flex items-center gap-2">
                             <Clock size={17} className="text-primary" /> Lifecycle Audit Trail
                         </h3>
@@ -1269,7 +1156,7 @@ export default function WorkflowRequestDetail({
                                             <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
                                                 <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
                                                     {a.action === 'vision_ocr_scan' && <Sparkles size={13} className="text-indigo-600 dark:text-indigo-400" />}
-                                                    <span className="capitalize">{a.action === 'vision_ocr_scan' ? 'Vision AI Receipt OCR' : a.action.replace(/_/g, ' ')}</span>
+                                                    <span className="capitalize">{a.action === 'vision_ocr_scan' ? 'Vision AI Receipt OCR' : a.metadata?.direct_approval ? 'Allocated & Approved' : a.action.replace(/_/g, ' ')}</span>
                                                     {amount != null && (
                                                         <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[11px] font-black tabular-nums">
                                                             {inr(amount)}
@@ -1298,7 +1185,7 @@ export default function WorkflowRequestDetail({
                                 );
                             })}
                         </div>
-                    </div>
+                    </section>
                 </div>
             )}
             {/* Edit Expense Category & Description Modal */}

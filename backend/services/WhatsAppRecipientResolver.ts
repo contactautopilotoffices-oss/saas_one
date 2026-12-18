@@ -1,3 +1,4 @@
+import {loadHrRules, permits} from '@/backend/lib/candidates/hr-routing';
 import { allowsChannel, type DisabledNotifications } from "@/backend/lib/candidates/hrms-notifications";
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 
@@ -63,6 +64,8 @@ export interface ResolveWhatsAppRecipientsOptions {
         /** Several approvers at once (e.g. every person on a reimbursement approval step). */
         approverIds?: string[];
         extraUserIds?: string[];
+        /** Always included while the event's WhatsApp is on, whatever the tick boxes say (e.g. who pays an approved reimbursement). */
+        alwaysUserIds?: string[];
     };
 }
 
@@ -202,7 +205,9 @@ export const DEFAULT_WHATSAPP_SERVICE_CONFIG: Record<string, FeatureWhatsAppConf
     reimbursement_claim_submitted: { enabled: true, roles: [], user_ids: [], notify_approver: true },
     reimbursement_claim_approved: { enabled: true, roles: [], user_ids: [], notify_requester: true },
     reimbursement_claim_rejected: { enabled: true, roles: [], user_ids: [], notify_requester: true },
-    reimbursement_claim_paid: { enabled: true, roles: [], user_ids: [], notify_requester: true }
+    reimbursement_claim_paid: { enabled: true, roles: [], user_ids: [], notify_requester: true },
+    reimbursement_claim_evidence_requested: { enabled: true, roles: [], user_ids: [], notify_requester: true, notify_approver: false },
+    reimbursement_claim_evidence_provided: { enabled: true, roles: [], user_ids: [], notify_requester: false, notify_approver: true }
 };
 
 const OPT_IN_CONTEXTUAL_FEATURES = new Set(['client_ticket_created', 'critical_ticket_created']);
@@ -212,6 +217,25 @@ const resolveContextualFlag = (overrideVal: any, ruleVal: any, fallbackIfUnset: 
     if (ruleVal !== undefined) return ruleVal === true;
     return fallbackIfUnset;
 };
+
+// Every WhatsApp event re-read the same organisation settings row (about 9,300 reads a day, mostly from cron jobs that
+// resolve recipients many times per run). A successful read is reused for 30 seconds within one server instance, so a
+// settings change reaches WhatsApp routing within 30 s. Callers that pass strictReads always read fresh.
+const SETTINGS_TTL_MS = 30_000;
+const fetchRecipientSettings = (organizationId: string) => supabaseAdmin
+    .from('organization_settings')
+    .select('notification_matrix, whatsapp_service_config, hrms_disabled_notifications')
+    .eq('organization_id', organizationId)
+    .maybeSingle();
+type RecipientSettings = Awaited<ReturnType<typeof fetchRecipientSettings>>['data'];
+const recipientSettingsCache = new Map<string, { at: number; data: RecipientSettings }>();
+async function readRecipientSettings(organizationId: string, strict: boolean) {
+    const cached = recipientSettingsCache.get(organizationId);
+    if (!strict && cached && Date.now() - cached.at < SETTINGS_TTL_MS) return { data: cached.data, error: null };
+    const result = await fetchRecipientSettings(organizationId);
+    if (!result.error) recipientSettingsCache.set(organizationId, { at: Date.now(), data: result.data });
+    return result;
+}
 
 export const WhatsAppRecipientResolver = {
     /**
@@ -225,12 +249,8 @@ export const WhatsAppRecipientResolver = {
             return { enabled: false, users: [], config: DEFAULT_WHATSAPP_SERVICE_CONFIG[featureKey] || {} };
         }
 
-        // 1. Fetch organization settings
-        const { data: orgData, error: settingsError } = await supabaseAdmin
-            .from('organization_settings')
-            .select('notification_matrix, whatsapp_service_config, hrms_disabled_notifications')
-            .eq('organization_id', organizationId)
-            .maybeSingle();
+        // 1. Fetch organization settings (reused for 30 s per organisation; see readRecipientSettings)
+        const { data: orgData, error: settingsError } = await readRecipientSettings(organizationId, Boolean(options.strictReads));
 
         if (settingsError && options.strictReads) throw settingsError;
         const matrix = orgData?.notification_matrix || {};
@@ -333,7 +353,8 @@ export const WhatsAppRecipientResolver = {
 
         // Include contextual users strictly according to each individual flag in the Omnichannel matrix
         if (options.contextualUsers) {
-            const { assigneeId, requesterId, approverId, approverIds, extraUserIds } = options.contextualUsers;
+            const { assigneeId, requesterId, approverId, approverIds, extraUserIds, alwaysUserIds } = options.contextualUsers;
+            alwaysUserIds?.forEach(id => { if (id?.trim()) recipientIds.add(id.trim()); });
             if (featureConfig.notify_assignee && assigneeId) recipientIds.add(assigneeId.trim());
             if (featureConfig.notify_requester && requesterId) recipientIds.add(requesterId.trim());
             if (featureConfig.notify_approver && approverId) recipientIds.add(approverId.trim());
@@ -403,6 +424,11 @@ export const WhatsAppRecipientResolver = {
         // Explicit user ids from config
         targetUserIds.forEach(id => { if (id) recipientIds.add(id); });
 
+        if (canonicalKey.startsWith('hr_ticket_')) {
+            const rules=await loadHrRules(supabaseAdmin,organizationId);
+            const event=featureKey==='hr_grievance_sla_breached'?'hr_ticket_sla_breached':canonicalKey;
+            for(const id of recipientIds) if(!permits(rules,id,event)) recipientIds.delete(id);
+        }
         if (recipientIds.size === 0) {
             return { enabled: true, users: [], config: featureConfig };
         }

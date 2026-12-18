@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Banknote, Building2, CheckCircle2, Info, Layers, Loader2, Plus, Save, Search, Trash2, UserRound, Users, X } from 'lucide-react';
 import { cn } from '@/backend/lib/utils';
@@ -129,7 +130,7 @@ export default function ReimbursementApprovalSetup({ orgId }: { orgId: string })
         });
     }
 
-    if (loading) return <div role="status" className="rounded-[12px] border border-border bg-surface shadow-[0_1px_2px_rgb(16_24_40/4%)] flex items-center gap-2 p-6 text-sm text-text-secondary"><Loader2 className="size-4 animate-spin" /> Loading approval setup…</div>;
+    if (loading) return <div role="status" className="rounded-[12px] border border-border bg-surface shadow-[0_1px_2px_rgb(16_24_40/4%)] overflow-hidden"><SkeletonList rows={4} columns={4} label="Loading approval setup…" /></div>;
 
     return <div className="space-y-4">
         <div className="rounded-[12px] border border-border bg-surface shadow-[0_1px_2px_rgb(16_24_40/4%)] p-4 sm:p-5">

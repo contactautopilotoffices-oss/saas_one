@@ -12,14 +12,16 @@ import {
     normaliseCsvRows,
     type CsvLead,
 } from '@/frontend/lib/crm/abmOutreach';
+import { sanitizeIcp, defaultIcp } from '@/frontend/lib/crm/abmIcp';
 
 /**
  * ABM campaign requests — what the "Launch ABM campaign" form reads and writes.
  *
  * GET  serves everything the form needs in one call: the property dropdown, the
  *      outreach bands, and this org's recent requests.
- * POST records a request as 'queued'. It does NOT source leads and does NOT
- *      start messaging anyone; see the note on POST.
+ * POST saves a request as a DRAFT with its ICP. It does NOT source leads and
+ *      does NOT start messaging anyone, and it cannot be run until a second
+ *      CRM admin approves it; see the note on POST.
  *
  * Admin-only, matching /api/crm/abm: launching outbound spends credits and
  * contacts people on the company's behalf.
@@ -53,7 +55,7 @@ export async function GET(request: NextRequest) {
                 'id, campaign_name, target_property_name, target_area, outreach_band, ' +
                 'outreach_min, outreach_max, estimated_credits, status, status_detail, ' +
                 'requested_at, started_at, completed_at, result, lead_source, ' +
-                'csv_filename, csv_row_count, intent'
+                'csv_filename, csv_row_count, intent, review_status, review_note'
             )
             .eq('organization_id', access.organizationId)
             .order('requested_at', { ascending: false })
@@ -96,7 +98,9 @@ export async function GET(request: NextRequest) {
  *
  * Body: { intent?, campaign_name, target_property_id?, target_area?, outreach_band }
  *
- * WHAT THIS DOES: writes one row with status 'queued'.
+ * WHAT THIS DOES: writes one row with status 'queued' and review_status
+ * 'draft', holding the ICP. The draft then goes through review (see
+ * campaigns/[id]) and only an approved one can be run.
  * WHAT IT DOES NOT DO: it does not call Oppora, does not spend credits, does
  * not run abm_intake(), and does not message anybody. Sourcing is a separate
  * step. A queued row is a request for that step, which is why the form says
@@ -223,12 +227,16 @@ export async function POST(request: NextRequest) {
             estimated_credits: estimate?.credits ?? (csvLeads ? 0 : null),
             estimate_basis: csvLeads ? null : { ...CREDIT_ASSUMPTIONS, options: { fetch_emails: fetchEmails } },
             status: 'queued',
+            // Every new campaign is a draft: it runs only after someone other
+            // than its author has read the ICP and approved it.
+            review_status: 'draft',
+            icp: sanitizeIcp(body.icp ?? (csvLeads ? null : defaultIcp())),
         })
         // Same reason as the GET: never echo the csv_leads blob back.
         .select(
             'id, campaign_name, target_property_name, target_area, outreach_band, ' +
             'outreach_min, outreach_max, estimated_credits, status, requested_at, ' +
-            'lead_source, csv_filename, csv_row_count'
+            'lead_source, csv_filename, csv_row_count, review_status'
         )
         .single();
 
@@ -242,12 +250,21 @@ export async function POST(request: NextRequest) {
                 { status: 503 }
             );
         }
+        if (/review_status|icp/.test(error.message)) {
+            return NextResponse.json(
+                {
+                    error: 'Campaign drafts are not set up yet',
+                    detail: 'Apply supabase/migrations/20261209000003_abm_campaign_review.sql, then save the draft again.',
+                },
+                { status: 503 }
+            );
+        }
         console.error('[crm/abm/campaigns] insert failed:', error.message);
         return NextResponse.json({ error: 'Could not queue the campaign', detail: error.message }, { status: 502 });
     }
 
     return NextResponse.json(
-        { request: data, queued: true, skipped_rows: csvSkipped },
+        { request: data, draft: true, skipped_rows: csvSkipped },
         { status: 201 }
     );
 }

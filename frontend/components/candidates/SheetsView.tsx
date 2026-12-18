@@ -4,8 +4,8 @@ import RecordForm from './RecordForm';
 import type {CandidateInput} from '@/backend/lib/candidates/types';
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CircleAlert, CircleCheck, FileSpreadsheet, ListChecks, RotateCcw, Trash2, Upload, X } from 'lucide-react';
-import { SHEET_FIELDS, type SheetMapping } from '@/backend/lib/candidates/sheet-fields';
+import { CircleAlert, CircleCheck, FileSpreadsheet, ListChecks, Pencil, RotateCcw, SlidersHorizontal, Trash2, Upload, X } from 'lucide-react';
+import { SHEET_FIELDS, type SheetField, type SheetMapping, type SheetSplits } from '@/backend/lib/candidates/sheet-fields';
 import type { reviewSheet } from '@/backend/lib/candidates/import-review';
 import { sourceLabel } from '@/backend/lib/candidates/types';
 import {
@@ -76,6 +76,10 @@ function summaryTiles(s: ImportSummary): [string, number][] {
         ['Already in the database', s.alreadyKnownRows ?? 0],
     ];
     if (s.candidatesWithResume !== null) tiles.push(['With resume', s.candidatesWithResume]);
+    // Owner 2026-12-15: people whose match HR must confirm wait in Candidates → Duplicate review.
+    if (s.heldForReview) tiles.push(['Sent to Duplicate review', s.heldForReview]);
+    // Owner 2026-12-16: rows of people the database refused; the reason is in View issues.
+    if (s.notSaved) tiles.push(['Not saved (see View issues)', s.notSaved]);
     return tiles;
 }
 
@@ -128,6 +132,14 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     const [headerRow,setHeaderRow]=useState(0);
     const [corrections,setCorrections]=useState<Record<number,CandidateInput>>({}),[editRow,setEditRow]=useState<ImportPreview['rows'][number]|null>(null);
     const [reviewDirty,setReviewDirty]=useState(false);
+    // Owner 2026-12-15: role names for the sheet, per role in it or one for every row; sent back with the approval.
+    const [roleMap,setRoleMap]=useState<Record<string,string>>({});
+    const [roleForAll,setRoleForAll]=useState('');
+    // Owner 2026-12-15: columns cut in two ("Company / Designation"); HR can change the parts or stop the split.
+    const [splits,setSplits]=useState<SheetSplits>({});
+    // Owner 2026-12-15: the review is one short summary card; column matches and the rows stay folded until asked for.
+    const [showColumns,setShowColumns]=useState(false),[showFlagged,setShowFlagged]=useState(false);
+    const [editingRole,setEditingRole]=useState<string|null>(null),[roleDraft,setRoleDraft]=useState(''),[allRoleOpen,setAllRoleOpen]=useState(false);
     const [summary, setSummary] = useState<ImportSummary | null>(null);
     const [pendingFile, setPendingFile] = useState<File | null>(null);
     const [conflict, setConflict] = useState<UploadConflict['conflict'] | null>(null);
@@ -193,10 +205,21 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     // Owner 2026-11-16: where the sheet came from (optional): own search, a job portal, a vendor and its name.
     const [uploadSource, setUploadSource] = useState<{ kind: '' | SourceKind; name: string }>({ kind: '', name: '' });
 
-    const upload = async (file: File, mode?: UploadMode, approve=false, refresh=false) => {
+    const upload = async (original: File, mode?: UploadMode, approve=false, refresh=false) => {
         setUploadError('');
+        let file = original;
         if (!EXT_OK.test(file.name)) { setUploadError('Choose an Excel (.xlsx, .xls) or CSV file.'); return; }
-        if (file.size > MAX_BYTES) { setUploadError(`That file is ${(file.size / (1024 * 1024)).toFixed(1)} MB. The limit is 4 MB.`); return; }
+        // Owner 2026-12-15: a big Excel file is shrunk in the browser first (formatting and pictures dropped, every value
+        // kept); the smaller file is what the preview and the approval both send.
+        if (file.size > MAX_BYTES && !/\.csv$/i.test(file.name)) {
+            setProgress({ phase: 'sending', fraction: 0, name: file.name });
+            const { shrinkWorkbook } = await import('./shrink-sheet');
+            const small = shrinkWorkbook(await file.arrayBuffer());
+            if (!mounted.current) return;
+            setProgress(null);
+            if (small && small.byteLength < file.size) file = new File([small as BlobPart], file.name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        }
+        if (file.size > MAX_BYTES) { setUploadError(`That file is ${(file.size / (1024 * 1024)).toFixed(1)} MB${file !== original ? ' even after removing its formatting' : ''}. The limit is 4 MB. Split the rows into two files and upload each.`); return; }
         if (!mode) setSummary(null);
         if (mode === 'replace' || mode === 'merge') setBusyMode(mode);
         setProgress({ phase: 'sending', fraction: 0, name: file.name });
@@ -208,6 +231,9 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         form.set('corrections',JSON.stringify(approve || refresh ? corrections : {}));
         if(!approve&&!refresh)setCorrections({});
         form.set('headerRow',String(approve || refresh ? headerRow : 0));
+        form.set('roles',JSON.stringify(approve || refresh ? Object.fromEntries(Object.entries(roleMap).filter(([,v])=>v.trim())) : {}));
+        form.set('roleForAll',approve || refresh ? roleForAll.trim() : '');
+        form.set('splits',JSON.stringify(approve || refresh ? splits : {}));
         if(approve && review) form.set('reviewId',review.preview.reviewId);
         if (mode) form.set('mode', mode);
         // Owner 2026-11-16: where the sheet came from (optional).
@@ -232,7 +258,9 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
             setConflictOpen(false);
             // Shown inline under the drop zone. 4xx answers are things HR can fix (file type, size, no header row) and
             // carry a plain message; anything else gets one calm sentence (details are in the server logs).
-            setUploadError(res.status === 0 || res.status >= 500
+            setUploadError(res.status === 504
+                ? 'The import took longer than the server allows and was stopped. Some candidates may already be saved: check Records, then upload the same sheet again (people already saved are matched, not added twice).'
+                : res.status === 0 || res.status >= 500
                 ? 'The upload could not be finished. Please check the connection and try again in a minute.'
                 : res.error);
             if (res.noAccess) reportError(res);
@@ -242,7 +270,9 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         setPendingFile(null);
         if('preview' in res.data) {
             setReview({file,mode,preview:res.data.preview});
-            if(!refresh) {setMapping({});setHeaderRow(0);}
+            // The preview's column matches and role names (remembered, AI or HR's) become the choices approval sends back.
+            setMapping(res.data.preview.mapping);setSplits(res.data.preview.splits);setRoleMap(res.data.preview.roleMap);setRoleForAll(res.data.preview.roleForAll??'');
+            if(!refresh) setHeaderRow(0);
             setReviewDirty(false);
             return;
         }
@@ -253,6 +283,15 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         reload();
         onDataChanged();
     };
+
+    // Owner 2026-12-15: a change in the review (a role name, a column, a corrected row) refreshes the preview by itself.
+    const refreshReview=useRef<()=>void>(()=>{});
+    useEffect(()=>{refreshReview.current=()=>{if(review)void upload(review.file,review.mode,false,true);};});
+    useEffect(()=>{
+        if(!review||!reviewDirty||uploading)return;
+        const t=setTimeout(()=>refreshReview.current(),600);
+        return ()=>clearTimeout(t);
+    },[review,reviewDirty,uploading,mapping,splits,roleMap,roleForAll,headerRow,corrections]);
 
     const pickFile = (files: FileList | null) => {
         const f = files?.[0];
@@ -374,32 +413,101 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
             </div>
 
             {editRow&&<RecordForm key={editRow.rowNumber} orgId={orgId} record={null} open title={`Review source row ${editRow.rowNumber}`} initialInput={editRow.cleaned??{fullName:editRow.name??''}} draftKey={`excel-review:${editRow.rowNumber}`} onClose={()=>setEditRow(null)} onSaved={()=>{}} onReview={async input=>{setCorrections(c=>({...c,[editRow.rowNumber]:input}));setReviewDirty(true);return null;}}/>}
-            {review && <section className={K_CARD} aria-label="Review spreadsheet import">
-                <h3 className="font-semibold">Review {review.file.name} before importing</h3>
-                <p className="text-sm text-text-secondary">Confirm the column mappings. All columns are preserved as searchable profile fields. Nothing is live until you approve.</p>
-                <label className={K_LABEL}>Header row (0 = automatic)
-                    <input className={K_FIELD} type="number" min="0" max="100" value={headerRow} onChange={e=>{setHeaderRow(Number(e.target.value));setReviewDirty(true);}} />
-                </label>
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {review.preview.columns.map(column=><label className={K_LABEL} key={column.header}>{column.header}
-                        <select aria-label={column.header} className={K_FIELD} value={Object.hasOwn(mapping,column.header)?mapping[column.header]??'':column.field??''} onChange={e=>{setMapping(m=>({...m,[column.header]:e.target.value as keyof typeof SHEET_FIELDS || null}));setReviewDirty(true);}}>
-                            <option value="">Keep as profile field</option>
+            {review && (()=>{
+                const p=review.preview;
+                const fieldOf=(c:ImportPreview['columns'][number])=>Object.hasOwn(mapping,c.header)?mapping[c.header]:c.field;
+                const understood=[...new Set(p.columns.flatMap(c=>splits[c.header]?splits[c.header].fields.filter((f):f is SheetField=>!!f):fieldOf(c)?[fieldOf(c) as SheetField]:[]))].map(f=>SHEET_FIELDS[f].toLowerCase());
+                const details=p.columns.filter(c=>!splits[c.header]&&!fieldOf(c)).length;
+                const ready=p.report.imported+p.report.merged;
+                const flaggedRows=p.rows.filter(r=>r.cleaned&&r.issues.some(i=>!i.startsWith('Fixed: ')));
+                const plural=(n:number,one:string,many:string)=>`${formatCount(n)} ${n===1?one:many}`;
+                const saveRole=(value:string)=>{const v=roleDraft.trim();if(v&&v!==(roleMap[value]??'')){setRoleMap(m=>({...m,[value]:v}));setReviewDirty(true);}setEditingRole(null);};
+                const saveAll=()=>{const v=roleDraft.trim();if(v){setRoleForAll(v);setReviewDirty(true);}setAllRoleOpen(false);};
+                return <section className={`${K_CARD} flex flex-col gap-5 p-6`} aria-label="Review spreadsheet import">
+                <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                        <p className="flex items-center gap-2 truncate text-sm text-text-secondary"><FileSpreadsheet size={16} aria-hidden="true" />{review.file.name}{p.remembered?' · same layout as last time':''}</p>
+                        <h3 className="mt-1 text-2xl font-semibold text-text-primary">{ready?`${plural(ready,'candidate','candidates')} ready to import`:'No candidates to import'}</h3>
+                        {p.report.merged>0&&<p className="mt-1 text-sm text-text-secondary">{plural(p.report.merged,'of them updates','of them update')} an existing candidate.</p>}
+                    </div>
+                    <button type="button" className={K_ICON_BTN} aria-label="Cancel this import" disabled={uploading} onClick={()=>setReview(null)}><X size={18} aria-hidden="true" /></button>
+                </div>
+
+                <ul className="flex flex-col gap-2 text-[15px] text-text-primary">
+                    {understood.length>0&&<li className="flex items-start gap-2.5"><CircleCheck size={20} className="mt-px shrink-0 text-green-600" aria-hidden="true" /><span>{understood.length>7?`${understood.slice(0,7).join(', ')} and ${understood.length-7} more`:understood.join(', ')} understood</span></li>}
+                    {details>0&&<li className="flex items-start gap-2.5"><CircleCheck size={20} className="mt-px shrink-0 text-green-600" aria-hidden="true" /><span>{plural(details,'other column','other columns')} kept as candidate details</span></li>}
+                    {p.report.flagged>0
+                        ?<li className="flex flex-wrap items-start gap-2.5"><CircleAlert size={20} className="mt-px shrink-0 text-amber-600" aria-hidden="true" /><span>{plural(p.report.flagged,'candidate needs','candidates need')} a look <span className="text-sm text-text-secondary">· {p.issueGroups.slice(0,3).map(g=>`${g.kind.toLowerCase()} (${g.rows})`).join(', ')}{p.issueGroups.length>3?', …':''} · you can fix them together after import</span></span>
+                            {flaggedRows.length>0&&<button type="button" className="text-sm font-semibold text-primary-dark underline underline-offset-2" onClick={()=>setShowFlagged(v=>!v)}>{showFlagged?'Hide':'See them'}</button>}</li>
+                        :ready>0&&<li className="flex items-start gap-2.5"><CircleCheck size={20} className="mt-px shrink-0 text-green-600" aria-hidden="true" /><span>Every row is complete. Nothing to check.</span></li>}
+                    {p.report.rejected>0&&<li className="flex items-start gap-2.5"><CircleAlert size={20} className="mt-px shrink-0 text-text-tertiary" aria-hidden="true" /><span>{plural(p.report.rejected,'row is','rows are')} skipped (no candidate name)</span></li>}
+                </ul>
+                {showFlagged&&<div className={`${K_WELL} max-h-56 overflow-auto p-3 text-sm`}>
+                    {flaggedRows.map(row=><div key={row.rowNumber} className="flex items-center justify-between gap-3 border-b border-border py-2 last:border-0">
+                        <span className="min-w-0"><span className="font-semibold">{row.name}</span> <span className="text-text-secondary">· {row.issues.filter(i=>!i.startsWith('Fixed: ')).join('; ')}</span></span>
+                        <button type="button" className={K_BTN_GHOST} disabled={uploading} onClick={()=>setEditRow(row)}>Correct</button>
+                    </div>)}
+                </div>}
+
+                {p.roles.length>0&&<div className="flex flex-col gap-2.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-[.05em] text-text-secondary">Roles{roleForAll.trim()?'':' · click one to rename'}</p>
+                    <div className="flex flex-wrap gap-2">
+                        {roleForAll.trim()
+                            ?<span className="inline-flex h-11 items-center gap-2 rounded-full border border-border bg-surface px-4 text-sm font-medium text-text-primary">Everyone: {roleForAll.trim()}<span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary-dark">{formatCount(ready)}</span></span>
+                            :p.roles.map(role=>editingRole===role.value
+                                ?<span key={role.value} className="inline-flex h-11 items-center gap-1 rounded-full border-2 border-primary bg-surface pl-3 pr-1">
+                                    <input autoFocus aria-label={`New name for ${role.value}`} maxLength={200} className="h-8 w-44 bg-transparent text-sm text-text-primary outline-none" value={roleDraft} onChange={e=>setRoleDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')saveRole(role.value);if(e.key==='Escape')setEditingRole(null);}} />
+                                    <button type="button" className="h-8 rounded-full bg-primary-dark px-3 text-xs font-semibold text-white" onClick={()=>saveRole(role.value)}>Save</button>
+                                </span>
+                                :<button type="button" key={role.value} disabled={uploading} title={role.value!==(roleMap[role.value]??role.title)?`In the sheet: “${role.value}”${role.open?'':' · no open position yet'}`:role.open?'Open position':'No open position yet'} onClick={()=>{setEditingRole(role.value);setRoleDraft(roleMap[role.value]??role.title);}} className="inline-flex h-11 items-center gap-2 rounded-full border border-border bg-surface px-4 text-sm font-medium text-text-primary transition-colors hover:bg-surface-elevated">
+                                    {roleMap[role.value]??role.title}
+                                    <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary-dark">{formatCount(role.rows)}</span>
+                                    <Pencil size={13} className="text-text-tertiary" aria-hidden="true" />
+                                </button>)}
+                    </div>
+                    {allRoleOpen
+                        ?<div className="flex flex-wrap items-center gap-2">
+                            <input autoFocus aria-label="Role for every candidate" maxLength={200} className={`${K_FIELD} w-64`} placeholder="Marketing Intern" value={roleDraft} onChange={e=>setRoleDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')saveAll();if(e.key==='Escape')setAllRoleOpen(false);}} />
+                            <button type="button" className={K_BTN} onClick={saveAll}>Use for everyone</button>
+                            <button type="button" className={K_BTN_GHOST} onClick={()=>setAllRoleOpen(false)}>Cancel</button>
+                        </div>
+                        :roleForAll.trim()
+                            ?<button type="button" className="self-start text-sm font-semibold text-primary-dark underline underline-offset-2" disabled={uploading} onClick={()=>{setRoleForAll('');setReviewDirty(true);}}>Use the roles from the sheet</button>
+                            :<button type="button" className="self-start text-sm font-semibold text-primary-dark underline underline-offset-2" disabled={uploading} onClick={()=>{setRoleDraft('');setEditingRole(null);setAllRoleOpen(true);}}>Use one role for everyone</button>}
+                </div>}
+
+                {p.warnings.length>0&&<ul className="flex flex-col gap-1 text-xs text-text-secondary">{p.warnings.map((w,i)=><li key={i}>{w}</li>)}</ul>}
+
+                {showColumns&&<div className="flex flex-col gap-3 border-t border-border pt-4">
+                    <p className="text-sm text-text-secondary">Open this only if something looks wrong. Every column is kept as a searchable candidate detail either way.</p>
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {p.columns.map(column=>splits[column.header]?<div className={`${K_LABEL} flex flex-col`} key={column.header}>
+                        <span>{column.header} <span className="font-normal text-text-secondary">(split at “{splits[column.header].separator}”)</span></span>
+                        {(['before','after'] as const).map((side,i)=><select key={side} aria-label={`${column.header}: part ${side} “${splits[column.header].separator}”`} className={`${K_FIELD} mt-1`} value={splits[column.header].fields[i]??''} onChange={e=>{const f=(e.target.value||null) as SheetField|null;setSplits(sp=>{const cur=sp[column.header];const fields:[SheetField|null,SheetField|null]=i===0?[f,cur.fields[1]]:[cur.fields[0],f];return {...sp,[column.header]:{...cur,fields}};});setReviewDirty(true);}}>
+                            <option value="">{side==='before'?'Before':'After'} “{splits[column.header].separator}”: keep as detail</option>
+                            {Object.entries(SHEET_FIELDS).map(([value,label])=><option key={value} value={value}>{side==='before'?'Before':'After'}: {label}</option>)}
+                        </select>)}
+                        <button type="button" className="mt-1 self-start text-xs text-primary-dark underline" disabled={uploading} onClick={()=>{setSplits(sp=>{const next={...sp};delete next[column.header];return next;});setMapping(m=>({...m,[column.header]:null}));setReviewDirty(true);}}>Don’t split this column</button>
+                    </div>:<label className={`${K_LABEL} flex flex-col gap-1`} key={column.header}><span className="truncate" title={column.header}>{column.header}</span>
+                        <select aria-label={column.header} className={K_FIELD} value={fieldOf(column)??''} onChange={e=>{setMapping(m=>({...m,[column.header]:e.target.value as keyof typeof SHEET_FIELDS || null}));setReviewDirty(true);}}>
+                            <option value="">Keep as detail</option>
                             {Object.entries(SHEET_FIELDS).map(([value,label])=><option key={value} value={value}>{label}</option>)}
                         </select>
                     </label>)}
+                    </div>
+                    <label className={`${K_LABEL} flex items-center gap-2`}>Header row (0 = find it automatically)
+                        <input className={`${K_FIELD} w-20`} type="number" min="0" max="100" value={headerRow} onChange={e=>{setHeaderRow(Number(e.target.value));setReviewDirty(true);}} />
+                    </label>
+                </div>}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
+                    <button type="button" className={K_BTN} aria-expanded={showColumns} onClick={()=>setShowColumns(v=>!v)}><SlidersHorizontal size={16} aria-hidden="true" />{showColumns?'Hide columns':'Adjust columns'}</button>
+                    <div className="flex items-center gap-3">
+                        {(uploading||reviewDirty)&&<span className="flex items-center gap-2 text-sm text-text-secondary"><Spinner />Updating…</span>}
+                        <button type="button" className={`${K_BTN_PRIMARY} h-11 px-5 text-[15px]`} disabled={uploading || reviewDirty || ready===0} onClick={()=>void upload(review.file,review.mode,true)}>{ready?`Import ${plural(ready,'candidate','candidates')}`:'Nothing to import'}</button>
+                    </div>
                 </div>
-                <p className="my-3 text-sm">New: {review.preview.report.imported} · Merged: {review.preview.report.merged} · Rejected: {review.preview.report.rejected} · Flagged: {review.preview.report.flagged}</p>
-                {review.preview.warnings.map((w,i)=><p className="text-sm" key={i}>{w}</p>)}
-                <div className="max-h-48 overflow-auto text-sm">
-                    {review.preview.rows.map(row=><div key={row.rowNumber} className="mb-2"><p>Row {row.rowNumber}: {row.name??'Rejected'}{row.issues.length?` — ${row.issues.join('; ')}`:''}</p><button className="text-xs text-primary underline" disabled={uploading} onClick={()=>setEditRow(row)}>Review / correct details</button></div>)}
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                    <button className={K_BTN} disabled={uploading} onClick={()=>void upload(review.file,review.mode,false,true)}>Refresh preview</button>
-                    <button className={K_BTN_PRIMARY} disabled={uploading || reviewDirty || review.preview.report.imported+review.preview.report.merged===0} onClick={()=>void upload(review.file,review.mode,true)}>Approve import</button>
-                    <button className={K_BTN_GHOST} disabled={uploading} onClick={()=>setReview(null)}>Cancel</button>
-                </div>
-                {reviewDirty && <p className="text-sm">Refresh the preview to review your changes before approval.</p>}
-            </section>}
+            </section>;})()}
 
             {uploadError && (
                 <p role="alert" className="flex gap-2.5 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-900 ring-1 ring-inset ring-red-200 dark:bg-red-500/15 dark:text-red-100 dark:ring-red-500/30">

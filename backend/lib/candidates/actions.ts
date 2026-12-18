@@ -174,13 +174,13 @@ export async function changeRecordWithHistory(client: SupabaseClient, orgId: str
  * The person is in this position now (a live row in the pipeline). A note filed under a position must belong to it.
  * Throws a 400 for a malformed id and a 404 when they are not (or no longer) in it.
  */
-export async function assertInPosition(client: SupabaseClient, orgId: string, candidateId: string, positionId: unknown): Promise<string> {
+async function positionMembership(client: SupabaseClient, orgId: string, candidateId: string, positionId: unknown) {
   if (typeof positionId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(positionId)) {
     throw new CandidateActionError(400, "positionId must be a uuid.");
   }
   const { data, error } = await client
     .from("candidate_position_members")
-    .select("id")
+    .select("id,stage")
     .eq("organization_id", orgId)
     .eq("position_id", positionId)
     .eq("candidate_id", candidateId)
@@ -191,7 +191,11 @@ export async function assertInPosition(client: SupabaseClient, orgId: string, ca
     throw new CandidateActionError(500, "Couldn't check the position. Please try again.");
   }
   if (!data?.length) throw new CandidateActionError(404, "This person is no longer in that position.");
-  return positionId;
+  return {positionId, stage: data[0].stage as string};
+}
+
+export async function assertInPosition(client: SupabaseClient, orgId: string, candidateId: string, positionId: unknown): Promise<string> {
+  return (await positionMembership(client, orgId, candidateId, positionId)).positionId;
 }
 
 /**
@@ -202,10 +206,10 @@ export async function addRemark(client: SupabaseClient, orgId: string, by: Actor
   const remark = cleanRemark(remarkInput);
   if (!remark) throw new CandidateActionError(400, "Type the remark first.");
   const record = await getRecord(client, orgId, id);
-  const positionId = positionIdInput === undefined || positionIdInput === null ? null : await assertInPosition(client, orgId, record.candidateId, positionIdInput);
+  const membership = positionIdInput === undefined || positionIdInput === null ? null : await positionMembership(client, orgId, record.candidateId, positionIdInput);
   if (historyKnownMissing()) throw new CandidateActionError(409, "Remarks need a database update first (migration 20261115000002).");
   const bullets = format ? await format(remark) : [];
-  await recordAction(client, orgId, by, { candidateId: record.candidateId, applicationId: record.id, positionId, action: "remark", remark, meta: bullets.length ? { bullets } : {} });
+  await recordAction(client, orgId, by, { candidateId: record.candidateId, applicationId: record.id, positionId: membership?.positionId, action: "remark", remark, meta: {...(membership ? {stage: membership.stage} : {}), ...(bullets.length ? {bullets} : {})} });
   if (historyKnownMissing()) throw new CandidateActionError(409, "Remarks need a database update first (migration 20261115000002).");
 }
 
@@ -390,4 +394,31 @@ export async function clearBlacklist(client: SupabaseClient, orgId: string, by: 
     throw new CandidateActionError(500, "Couldn't remove the blacklist. Please try again.");
   }
   await recordAction(client, orgId, by, { candidateId, action: "unblacklist", fromValue: before.reason, remark });
+}
+
+/**
+ * Owner 2026-12-15: one "role sourced for" for many records at once. Each record goes through the same edit as one
+ * hand edit (validation, history), a few at a time. Returns how many changed and which could not be.
+ */
+export async function setRoleForRecords(client: SupabaseClient, orgId: string, by: Actor, ids: string[], roleInput: unknown): Promise<{ changed: number; failed: string[] }> {
+  const role = typeof roleInput === "string" ? roleInput.replace(/\s+/g, " ").trim() : "";
+  if (!role || role.length > 200) throw new CandidateActionError(400, "Type a role of up to 200 characters.");
+  let changed = 0;
+  const failed: string[] = [];
+  let at = 0;
+  const lane = async () => {
+    while (at < ids.length) {
+      const id = ids[at];
+      at += 1;
+      try {
+        const before = await getRecord(client, orgId, id);
+        if (before.role !== role) await changeRecordWithHistory(client, orgId, by, id, { role });
+        changed += 1;
+      } catch {
+        failed.push(id);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, ids.length) }, lane));
+  return { changed, failed };
 }

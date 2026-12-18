@@ -44,6 +44,7 @@ export const PRIORITY_LABELS: Record<PositionPriority, string> = {
 };
 
 export interface Position {
+  workflowColumns?: { name: string; keys: string[] }[];
   matchId?: string;
   approvedRequisitionId?: string;
   id: string;
@@ -472,6 +473,10 @@ export interface ImportSummary {
   candidatesWithResume: number | null;
   /** Rows whose person was already in the database before this upload (owner 2026-11-16): kept, and noted on the row. */
   alreadyKnownRows: number;
+  /** Rows of people sent to Duplicate review instead of being imported (owner 2026-12-15). */
+  heldForReview?: number;
+  /** Rows of people the database refused (owner 2026-12-16): the rest of the sheet is imported; the reason is on the row. */
+  notSaved?: number;
 }
 
 /** 409 from POST /api/candidates/sheets when a live sheet with the same file name exists and no mode was sent. */
@@ -513,6 +518,9 @@ export const AI_FIX_FIELDS = [
   "noticePeriodDays",
   "currentInhand",
   "expectedInhand",
+  // Owner 2026-12-16: "15 LPA" typed in an in-hand column is annual CTC; the AI moves it here instead of guessing take-home.
+  "currentAnnualCtc",
+  "expectedAnnualCtc",
 ] as const;
 export type AiFixField = (typeof AI_FIX_FIELDS)[number];
 
@@ -530,6 +538,8 @@ export const AI_FIX_FIELD_LABELS: Record<AiFixField, string> = {
   noticePeriodDays: "Notice period",
   currentInhand: "Current in-hand",
   expectedInhand: "Expected in-hand",
+  currentAnnualCtc: "Current CTC (per year)",
+  expectedAnnualCtc: "Expected CTC (per year)",
 };
 
 /** One suggested change. Values use the record's units: months, days, rupees per month, YYYY-MM-DD, or text. */
@@ -552,6 +562,18 @@ export interface AiFixProposal {
 }
 
 /** POST /api/candidates/sheets/[id]/ai-fix */
+/** POST /api/candidates/sheets/[id]/ai-fix/auto: the AI's fixes are saved at once (owner 2026-12-16). */
+export interface AiFixAutoResponse {
+  /** Rows whose every issue was fixed and closed. */
+  fixedRows: number[];
+  /** Changes saved, across all rows. */
+  changesSaved: number;
+  /** Rows still open: what the AI could not fix (its safe changes on these rows are already saved). */
+  leftOpen: AiFixProposal[];
+  notFixable: number[];
+  flaggedCount: number | null;
+}
+
 export interface AiFixResponse {
   proposals: AiFixProposal[];
   /** The fix log id, sent back with the apply call so the log records what HR accepted. */
@@ -601,7 +623,26 @@ export interface PurgeResponse {
   people: number;
 }
 
-export type CriterionKey = "role" | "experience" | "domain" | "location" | "notice" | "salary";
+export type CriterionKey = "role" | "experience" | "domain" | "location" | "notice" | "salary" | "requirements";
+
+/** One thing a job needs, read from its JD (owner 2026-12-16: the ranker checks each one against the resume). */
+export interface JobRequirement {
+  /** r1, r2, ... in the order the JD reader listed them. */
+  id: string;
+  text: string;
+  /** Required by the JD (counts three times a preferred one). */
+  must: boolean;
+}
+
+/** A JD as the ranker checks it: read once per ranking and sent with every group, so all groups use the same list. */
+export interface JobChecklist {
+  requirements: JobRequirement[];
+  /** The experience range the JD asks for, in years (null when it does not say). */
+  minYears: number | null;
+  maxYears: number | null;
+  /** The kind of work that experience must be in ("legal work"). */
+  experienceIn: string;
+}
 
 export interface CriterionScore {
   key: CriterionKey;
@@ -610,6 +651,29 @@ export interface CriterionScore {
   score: number;
   /** Share of the overall match, in percent; the weights of the scored criteria add up to 100. */
   weight: number;
+}
+
+/** One JD requirement as the ranker found it in the resume (owner 2026-12-17: the card shows these as small boxes). */
+export interface RequirementCheck {
+  id: string;
+  text: string;
+  must: boolean;
+  met: "yes" | "partly" | "no";
+  /** A short quote from the resume for "yes" or "partly"; "" for "no". */
+  evidence: string;
+}
+
+/** What a ranking against a JD found for one candidate, for the card and the quick view. */
+export interface JdFit {
+  /** Every requirement of the checklist, in its order. */
+  checks: RequirementCheck[];
+  /** Years of the kind of work the JD asks for, read from the resume dates (null when the resume gives none). */
+  relevantYears: number | null;
+  minYears: number | null;
+  maxYears: number | null;
+  experienceIn: string;
+  /** The AI's one sentence on the fit. */
+  verdict: string;
 }
 
 export interface SearchResult {
@@ -624,6 +688,8 @@ export interface SearchResult {
   missing: string[];
   /** One sentence. */
   summary: string;
+  /** Only when ranked against a JD: each requirement checked, the relevant years and the AI's sentence. */
+  fit?: JdFit;
 }
 
 export type ChipKind = "must" | "prefer" | "keyword";
@@ -643,6 +709,8 @@ export interface SearchResponse {
   /** Plain-language notes, e.g. "AI ranking was busy, showing search order." */
   notices: string[];
   searchId: string | null;
+  /** "Rank with AI" against a JD: the checklist this group was scored on; the page sends it with the other groups. */
+  checklist?: JobChecklist | null;
 }
 
 export type MatchChannel = "whatsapp" | "email" | "both";
@@ -1058,6 +1126,19 @@ export interface AlreadyKnown {
   sourcedBy: string | null;
   /** The CV on file before this one (the latest earlier upload). */
   previous: { id: string; fileName: string; uploadedAt: string | null; uploadedBy: string | null } | null;
+  /** The two CVs side by side and which one to keep (owner 2026-12-17); null when there is no CV on file to compare. */
+  compare?: DuplicateCompare | null;
+}
+
+/** Which CV to keep for a second CV, worked out in code from what both files say (no AI call). */
+export interface DuplicateCompare {
+  /** "new": use the new CV; "old": keep the CV on file; "check": HR should look first. */
+  suggestion: "new" | "old" | "check";
+  /** One sentence in HR's words. */
+  reason: string;
+  /** Short words on the row ("Adds 1 job · new phone"). */
+  summary: string;
+  facts: { label: string; old: string; new: string; changed: boolean }[];
 }
 
 /** One attempt (GET /api/candidates/outreach, newest first). */
@@ -1216,7 +1297,7 @@ export interface RecruitmentConfig {
    * endorse requisitions"). A head sees the requests raised for their department and may endorse them; endorsing does
    * not approve anything. Set in the Tech dashboard's HR Configs tab. Departments match ignoring case.
    */
-  departmentHeads: { department: string; userId: string }[];
+  departmentHeads: { department: string; userId: string; reviewRequisitions?: boolean; reviewCandidates?: boolean }[];
   /** Owner 2026-11-21: the rejection reasons HR picks from (Recruitment -> Configurations). */
   rejectionReasons: string[];
   /** Owner 2026-11-21: the offer letter template ({{candidate_name}}, {{role}}, {{ctc}}, {{joining_date}}, …). Empty: the default. */
@@ -1239,14 +1320,28 @@ export interface RequisitionHierarchy {
   source: "configured" | "employee_master";
 }
 
+export interface ApprovalRoute {
+  manager?: string | null;
+  hod?: string | null;
+  reviewedBy?: Partial<Record<RequisitionLevel, string>>;
+  hrReviewerIds?: string[];
+  hrHead?: RecruitmentConfig["hrHead"];
+  director?: RecruitmentConfig["director"];
+  steps: { level: RequisitionLevel; id: string; name: string }[];
+  businessApprover?: { id: string; level: "manager" | "hod" };
+  directorChoice: boolean;
+  candidateHod: boolean;
+}
+
 export interface Requisition {
+  approvalRoute?: ApprovalRoute | null;
+  legacyUpcoming?: { level: ApprovalLevel; name: string }[];
   formDetails?: import("./request-form").RequestDetails | null;
   fulfilmentStatus?: "open" | "filled" | "reopened";
   id: string;
   requisitionNo: string | null;
   status: RequisitionStatus;
   canDecide?: boolean;
-  approvalRoute?: { reviewedBy?: Partial<Record<RequisitionLevel,string>>; hrReviewerIds?: string[]; manager: string | null; hod: string | null; hrHead: RecruitmentConfig["hrHead"]; director: RecruitmentConfig["director"] } | null;
   currentLevel: RequisitionLevel | null;
   currentApproverId: string | null;
   currentApproverName: string | null;
@@ -1324,6 +1419,7 @@ export interface RequisitionAccess {
   canContactMatches?: boolean;
   holidays?: string[];
   hodDecisionHours?: number;
+  eligibleApprovalLevels?: RequisitionLevel[];
   /** HR roles and admins: see every request. */
   seesAll: boolean;
   /** The levels this person approves at (primary or backup; "hod" when they head a department). */
@@ -1340,6 +1436,8 @@ export interface RequisitionAccess {
 }
 
 export interface RequisitionListResponse {
+  routePreview?: ApprovalRoute;
+  routeIssue?: string;
   formContext?: import("./request-form").FormContext;
   requisitions: Requisition[];
   access: RequisitionAccess;
@@ -1489,6 +1587,8 @@ export interface Scorecard {
   recommendation: Recommendation | null;
   comments: string | null;
   submittedAt: string | null;
+  /** When HR sent the scorecard request; only sent scorecards are mandatory before moving the candidate. */
+  requestedAt?: string | null;
 }
 
 export const OFFER_STATUSES = ["pending", "approved", "rejected", "released", "accepted", "declined", "joined", "dropped", "withdrawn"] as const;

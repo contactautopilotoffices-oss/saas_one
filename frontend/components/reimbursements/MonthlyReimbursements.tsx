@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList, SkeletonTiles } from '@/frontend/components/ui/Skeleton';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { AlertCircle, Banknote, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clipboard, Clock, Copy, Inbox, Paperclip, Plus, Send, Trash2, Upload as UploadIcon, X, XCircle } from 'lucide-react';
@@ -16,7 +17,8 @@ import ReimbursementClaimVisibility from './ReimbursementClaimVisibility';
 import ExpenseEvidence from './ExpenseEvidence';
 import styles from './reimbursements.module.css';
 
-type DraftRow = Expense & { key: string };
+// documents: files uploaded for this expense when an approver asked for supporting documents (owner 2026-12-11).
+type DraftRow = Expense & { key: string; documents?: { id: string; name: string }[] };
 type Tab = 'mine' | 'team' | 'all' | 'setup' | 'visibility';
 const endpoint = '/api/reimbursements/monthly';
 const compactField = 'h-8 px-2 py-1';
@@ -139,7 +141,14 @@ function ExpenseTable({ rows, properties, orgId, claim, update, remove, attachBi
                             <td className="whitespace-nowrap text-right font-semibold tabular-nums">{inr(Number(row.amount))}</td>
                             <td className="text-text-secondary">{properties.find(property => property.id === row.property_id)?.name || (row.property_id ? 'Unavailable property' : '—')}</td>
                             <td className="whitespace-pre-wrap text-text-secondary">{row.description || '—'}</td>
-                            <td>{billChip || <span className="text-text-secondary">—</span>}</td>
+                            <td>{(billChip || row.documents?.length) ?<div className="flex flex-col items-start gap-1">
+                                {billChip}
+                                {claim && row.documents?.map(document => <span key={document.id} className="inline-flex max-w-48 items-center gap-1.5 rounded-full border border-border bg-surface-elevated py-0.5 pl-2 pr-2 text-xs">
+                                    <Paperclip className="size-3.5 shrink-0 text-primary" />
+                                    <a className="truncate font-medium text-primary hover:underline" title={`${document.name} (uploaded on request)`} target="_blank" rel="noreferrer"
+                                        href={`${endpoint}?${new URLSearchParams({ org_id: orgId, claim_id: claim.id, bill_id: document.id })}`}>{document.name}</a>
+                                </span>)}
+                            </div> : <span className="text-text-secondary">—</span>}</td>
                         </tr>;
                     })}
                     {rows.length === 0 && <tr><td colSpan={columns}><EmptyState title="No expenses yet" hint={emptyHint} /></td></tr>}
@@ -437,9 +446,9 @@ export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
             tab === value ? 'bg-surface font-bold text-primary shadow-[0_1px_2px_rgba(15,23,42,0.08)]' : 'font-semibold text-text-secondary hover:text-text-primary')}>{text}
         {Boolean(badge) && <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-[10px] bg-[#B45309] px-1.5 text-[11px] font-bold text-white">{badge}</span>}</button>;
 
-    const loading = <div role="status" className={cn(styles.panel, 'p-6 text-sm text-text-secondary')}>
-        {orgId ? <span className="flex items-center gap-2"><span className="size-4 animate-spin rounded-full border-2 border-primary border-t-transparent" /> Loading claims…</span> : 'Select an organization to see claims.'}
-    </div>;
+    const loading = orgId
+        ? <div className="space-y-5"><SkeletonTiles /><div className={cn(styles.panel, 'overflow-hidden')}><SkeletonList rows={5} columns={6} label="Loading claims…" /></div></div>
+        : <div role="status" className={cn(styles.panel, 'p-6 text-sm text-text-secondary')}>Select an organization to see claims.</div>;
 
     let body: ReactNode;
     if (tab === 'setup') body = <ReimbursementApprovalSetup orgId={orgId} />;
@@ -517,7 +526,13 @@ export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
 
     function renderDetail(claim: ListedClaim) {
         const own = tab === 'mine';
-        const rowsOf = claim.expenses.map((expense, index) => ({ ...expense, key: `${claim.id}-${index}` }));
+        // Documents uploaded on request also show in the expense's Bill column, not only under Supporting documents.
+        const rowsOf = claim.expenses.map((expense, index) => ({
+            ...expense, key: `${claim.id}-${index}`,
+            documents: (claim.expense_evidence_requests ?? []).flatMap(item => item.expense_index === index && item.response
+                && item.response.bill_upload_id !== expense.bill_upload_id
+                ? [{ id: item.response.bill_upload_id, name: item.response.bill_file_name }] : []),
+        }));
         const decision = !own && (claim.my_turn || claim.can_pay);
         return <>
             <BackLink label={BACK_LABEL[tab]} onClick={backToList} />

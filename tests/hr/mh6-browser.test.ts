@@ -18,7 +18,7 @@ test('employee self-service through HR closure and limited document access in th
   if (executablePath) process.env.PUPPETEER_EXECUTABLE_PATH = executablePath;
   try {
     let actor: string = f.employee;
-    const client = (await build({
+    const bundled = (await build({
       stdin: {
         resolveDir: root,
         loader: 'tsx',
@@ -27,11 +27,15 @@ test('employee self-service through HR closure and limited document access in th
       },
       bundle: true,
       write: false,
+      outdir: 'mh6-browser-bundle',
+      loader: { '.css': 'local-css' },
       jsx: 'automatic',
       platform: 'browser',
       tsconfig: 'tsconfig.json',
       define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}' },
-    })).outputFiles[0].text;
+    })).outputFiles;
+    const client = bundled.find((o) => o.path.endsWith('.js'))!.text;
+    const styles = bundled.find((o) => o.path.endsWith('.css'))?.text || '';
     const backend = (await build({
       stdin: {
         resolveDir: root,
@@ -99,7 +103,7 @@ test('employee self-service through HR closure and limited document access in th
           return await route.fulfill({
             contentType: 'text/html',
             body:
-              '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="root"></div><script src="/bundle.js"></script></body></html>',
+              '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>' + styles + '</style></head><body><div id="root"></div><script src="/bundle.js"></script></body></html>',
           });
         }
         const bytes = r.postDataBuffer(),
@@ -131,7 +135,7 @@ test('employee self-service through HR closure and limited document access in th
     await page.getByLabel('Intended last working day').fill(await f.day(30));
     await page.getByLabel('Reason for resigning').fill('Change of career');
     await page.getByRole('button', { name: 'Submit resignation', exact: true }).click();
-    await page.getByText('Submission reason · Change of career').waitFor();
+    await page.getByText('Change of career', { exact: true }).waitFor();
     const id = await f.scalar<string>('select id v from hr_exit_cases where employee_profile_id=$1', [
       f.profile,
     ]);
@@ -140,22 +144,24 @@ test('employee self-service through HR closure and limited document access in th
     const switchTo = async (u: string) => {
       actor = u;
       await page.goto(home + '?case=' + id);
-      await page.getByText('Asha Test · T01', { exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Asha Test', exact: true }).waitFor();
     };
     const act = async (
       key: string,
       fields: Record<string, string> = {},
       selects: Record<string, string> = {},
+      presses: string[] = [],
     ) => {
-      const menu = page.getByLabel('Choose an action');
-      await menu.selectOption(key);
+      await page.locator(`[data-action="${key}"]`).click();
+      const dialog = page.getByRole('dialog');
+      for (const name of presses) await dialog.getByRole('button', { name, exact: true }).click();
       for (const [label, value] of Object.entries(fields)) {
-        await page.getByLabel(label, { exact: true }).fill(value);
+        await dialog.getByLabel(label, { exact: true }).fill(value);
       }
       for (const [label, value] of Object.entries(selects)) {
-        await page.getByLabel(label, { exact: true }).selectOption(value);
+        await dialog.getByLabel(label, { exact: true }).selectOption(value);
       }
-      const form = page.locator('form').filter({ has: page.locator('button[type=submit]') }).last();
+      const form = dialog.locator('form');
       const result = page.waitForResponse((r) =>
         r.request().method() === 'POST' && r.url().includes('/api/hr/exits')
       );
@@ -166,7 +172,7 @@ test('employee self-service through HR closure and limited document access in th
       const response = await result;
       assert.equal(response.status(), 200, await response.text());
       await refreshed;
-      await page.getByText('Asha Test · T01', { exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Asha Test', exact: true }).waitFor();
     };
     await switchTo(f.ops);
     await act('ack');
@@ -180,9 +186,9 @@ test('employee self-service through HR closure and limited document access in th
     await act('sign');
     await switchTo(f.hr);
     await act('interview', {
-      'Themes (comma-separated)': 'Career growth',
-      'Reason or supporting evidence': 'Confidential interview',
-    }, { 'HR exit reason': 'Career' });
+      'Themes · feed the attrition report': 'Career growth',
+      Notes: 'Confidential interview',
+    }, {}, ['Career']);
     await switchTo(f.hod);
     await act('schedule', { 'Date and time (your local time)': last + 'T09:00' });
     await switchTo(f.owner);
@@ -244,7 +250,7 @@ test('employee self-service through HR closure and limited document access in th
     await switchTo(f.ops);
     await act('letters');
     await act('close');
-    await page.getByText(/Closed · resignation/).waitFor();
+    await page.getByText('Closed', { exact: true }).first().waitFor();
     actor = f.employee;
     await page.goto('https://exit.test/my-exit');
     await page.getByText('Paid on ' + today).waitFor();

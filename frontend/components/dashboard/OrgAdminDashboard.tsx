@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { resolveOrgDashboardTab, pushDashboardNavigation, type OrgDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
@@ -12,7 +13,7 @@ import {
     Coffee, IndianRupee, FileDown, ChevronDown, Fuel, Upload, FileBarChart, Zap, Package, ClipboardCheck, Scan,
     Key, GitBranch, DoorOpen, MessageCircle, Send, Loader2, CalendarDays, Wrench, ShoppingCart, Sun, Moon, Droplets,
     TrendingUp, Smartphone, MessageSquarePlus, Bot, Gauge, Cpu, FolderLock, Layers, ShieldCheck, ClipboardList,
-    FlaskConical, PhoneCall, AlertCircle, CheckCircle2, Clock, Calendar, Mic, BookOpen, FileCheck2, Target
+    FlaskConical, PhoneCall, AlertCircle, CheckCircle2, Clock, Calendar, Mic, BookOpen, FileCheck2, Target, ArrowUpRight
 } from 'lucide-react';
 import SatejConsole from '@/frontend/components/satej/SatejConsole';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -38,6 +39,7 @@ import type { ModuleKey } from '@/frontend/types/agentRuntime';
 import dynamic from 'next/dynamic';
 import { usePreloadTabs } from '@/frontend/lib/dashboard/preloadTabs';
 import TabLoading from './TabLoading';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 // Pop-ups stay mounted exactly as before (they open via isOpen); only their code moves out of this file, so the
 // dashboard itself downloads sooner and they arrive right after it, before anyone clicks (performance plan Phase 8).
@@ -61,6 +63,8 @@ const PPMModule = dynamic(() => import('@/frontend/components/ppm/PPMModule'), {
 const AssetsModule = dynamic(() => import('@/frontend/components/assets/AssetsModule'), { loading: TabLoading });
 const DocumentBank = dynamic(() => import('@/frontend/components/audit/DocumentBank'), { loading: TabLoading });
 const MeetingsHome = dynamic(() => import('@/frontend/components/meetings/MeetingsHome'), { loading: TabLoading });
+// The director's Recruitment overview inside the console (owner 2026-12-17: no app reload between modules).
+const DirectorDashboard = dynamic(() => import('@/frontend/components/recruitment/DirectorDashboard'), { loading: TabLoading });
 const MeetingAssistantTab = dynamic(() => import('@/frontend/components/task-manager/meetings/MeetingsTab'), { loading: TabLoading });
 const WikiHome = dynamic(() => import('@/frontend/components/wiki/WikiHome'), { loading: TabLoading });
 const VendorManagement = dynamic(() => import('@/frontend/components/vendors/VendorManagement'), { loading: TabLoading });
@@ -180,7 +184,7 @@ interface Organization {
 
 const OrgAdminDashboard = () => {
     usePreloadTabs(TAB_PRELOADS);
-    const { dashboardContent, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, navigateDashboard } = useDashboardContent();
     const { user, signOut, membership } = useAuth();
     const routeParams = useParams();
     const router = useRouter();
@@ -371,23 +375,26 @@ const OrgAdminDashboard = () => {
 
     // Property selector pill + dropdown — shared between the per-tab header and the
     // Dashboard/Overview header, so both scope the same way and never drift apart.
-    const renderPropertySelector = () => properties.length > 0 && (
-        <div className="hidden lg:block relative">
+    // Owner 2026-12-17: one property means nothing to switch to, so no switcher.
+    const renderPropertySelector = (className = '') => properties.length > 1 && (
+        <div className={`relative min-w-0 ${className}`}>
             <button
+                type="button"
+                aria-expanded={isSelectorOpen}
                 onClick={() => setIsSelectorOpen(!isSelectorOpen)}
-                className="flex items-center gap-3 bg-surface-elevated border border-border rounded-xl px-4 py-2.5 hover:border-primary transition-all group min-w-[200px]"
+                className="group flex min-h-11 w-full items-center gap-3 rounded-xl border border-border bg-surface-elevated px-4 py-2.5 transition-all hover:border-primary lg:w-auto lg:min-w-[200px]"
             >
-                <div className="w-6 h-6 rounded-lg bg-background flex items-center justify-center overflow-hidden">
+                <div className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-background">
                     {activeProperty && activeProperty.image_url ? (
                         <img src={activeProperty.image_url} alt="" className="w-full h-full object-cover" />
                     ) : (
                         <Building2 className="w-3.5 h-3.5 text-text-tertiary" />
                     )}
                 </div>
-                <span className="text-sm font-body font-medium text-text-primary flex-1 text-left">
+                <span className="min-w-0 flex-1 truncate text-left font-body text-sm font-medium text-text-primary">
                     {selectedPropertyId === 'all' ? 'All Properties' : activeProperty?.name}
                 </span>
-                <ChevronDown className={`w-4 h-4 text-text-tertiary transition-transform ${isSelectorOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`h-4 w-4 shrink-0 text-text-tertiary transition-transform ${isSelectorOpen ? 'rotate-180' : ''}`} />
             </button>
 
             <AnimatePresence>
@@ -401,7 +408,7 @@ const OrgAdminDashboard = () => {
                             initial={{ opacity: 0, y: 10, scale: 0.95 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                            className="absolute right-0 mt-2 w-80 bg-surface-elevated rounded-2xl shadow-2xl border border-border z-[70] overflow-hidden"
+                            className="absolute right-0 z-[70] mt-2 w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-border bg-surface-elevated shadow-2xl"
                         >
                             {/* Search Header */}
                             <div className="p-3 bg-surface-elevated border-b border-border space-y-2">
@@ -1011,57 +1018,57 @@ const OrgAdminDashboard = () => {
                 items={[
                     { id: 'overview', label: 'Dashboard', group: 'home', icon: LayoutDashboard, active: activeTab === 'overview', onSelect: () => handleTabChange('overview') },
                     ...(!isOpsSuperAdmin ? [
-                        { id: 'org_progress', label: 'Organization Progress', group: 'insights' as const, icon: Gauge, active: activeTab === 'org_progress', onSelect: () => handleTabChange('org_progress') },
-                        { id: 'org_efficiency', label: 'Org Efficiency', group: 'insights' as const, icon: TrendingUp, active: activeTab === 'org_efficiency', onSelect: () => handleTabChange('org_efficiency') },
-                        { id: 'agent_console', label: 'Agent Console', group: 'insights' as const, icon: Cpu, active: activeTab === 'agent_console', onSelect: () => handleTabChange('agent_console') },
-                        { id: 'wiki', label: 'Wiki', group: 'work' as const, icon: BookOpen, active: activeTab === 'wiki', onSelect: () => handleTabChange('wiki') },
+                        { id: 'org_progress', label: 'Organization Progress', family: 'Org performance', group: 'insights' as const, icon: Gauge, active: activeTab === 'org_progress', onSelect: () => handleTabChange('org_progress') },
+                        { id: 'org_efficiency', label: 'Org Efficiency', family: 'Org performance', group: 'insights' as const, icon: TrendingUp, active: activeTab === 'org_efficiency', onSelect: () => handleTabChange('org_efficiency') },
+                        { id: 'agent_console', label: 'Agent Console', family: 'AI & Agents', familyIcon: Bot, group: 'insights' as const, icon: Cpu, active: activeTab === 'agent_console', onSelect: () => handleTabChange('agent_console') },
+                        { id: 'wiki', label: 'Wiki', family: 'Documents', familyIcon: FolderLock, group: 'work' as const, icon: BookOpen, active: activeTab === 'wiki', onSelect: () => handleTabChange('wiki') },
                     ] : []),
-                    { id: 'requests', label: 'Requests', group: 'work', icon: Ticket, active: activeTab === 'requests', onSelect: () => handleTabChange('requests') },
+                    { id: 'requests', label: 'Requests', countKey: 'tickets:mine', group: 'work', icon: Ticket, active: activeTab === 'requests', onSelect: () => handleTabChange('requests') },
                     { id: 'reports', label: 'Reports', group: 'insights', icon: FileBarChart, active: activeTab === 'reports', onSelect: () => handleTabChange('reports') },
                     { id: 'guest_experience', label: 'Client Support', group: 'work', icon: Smartphone, active: activeTab === 'guest_experience', onSelect: () => handleTabChange('guest_experience') },
                     // Both draw themselves and decide on their own whether to show (Hiring requests, owner 2026-11-21: only the people HR Configs picks)
-                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: IndianRupee, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: IndianRupee, countKey: 'petty_cash', render: ({ rail, onNavigate, count }: { rail: boolean; onNavigate: () => void; count: number }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
                     { id: 'properties', label: 'Property Management', group: 'admin', icon: Building2, active: activeTab === 'properties', onSelect: () => handleTabChange('properties') },
-                    { id: 'users', label: 'User Management', group: 'people', icon: Users, active: activeTab === 'users', onSelect: () => handleTabChange('users') },
+                    { id: 'users', label: 'User Management', group: 'admin', icon: Users, active: activeTab === 'users', onSelect: () => handleTabChange('users') },
                     { id: 'visitors', label: 'Visitor Management', group: 'ops', icon: UsersRound, active: activeTab === 'visitors', onSelect: () => handleTabChange('visitors') },
                     { id: 'revenue', label: 'Cafeteria Revenue', group: 'ops', icon: Coffee, active: activeTab === 'revenue', onSelect: () => handleTabChange('revenue') },
-                    { id: 'water_logger', label: 'Water Logger', group: 'util', icon: Droplets, active: activeTab === 'water_logger', onSelect: () => handleTabChange('water_logger') },
-                    { id: 'water', label: 'Water Analytics', group: 'util', icon: Droplets, active: activeTab === 'water', onSelect: () => handleTabChange('water') },
-                    { id: 'diesel_logger', label: 'Diesel Logger', group: 'util', icon: Fuel, active: activeTab === 'diesel_logger', onSelect: () => handleTabChange('diesel_logger') },
-                    { id: 'diesel', label: 'Diesel Analytics', group: 'util', icon: Fuel, active: activeTab === 'diesel', onSelect: () => handleTabChange('diesel') },
-                    { id: 'electricity_logger', label: 'Electricity Logger', group: 'util', icon: Zap, active: activeTab === 'electricity_logger', onSelect: () => handleTabChange('electricity_logger') },
-                    { id: 'electricity', label: 'Electricity Analytics', group: 'util', icon: Zap, active: activeTab === 'electricity', onSelect: () => handleTabChange('electricity') },
+                    { id: 'water_logger', label: 'Water Logger', family: 'Water', childLabel: 'Logger', group: 'util', icon: Droplets, active: activeTab === 'water_logger', onSelect: () => handleTabChange('water_logger') },
+                    { id: 'water', label: 'Water Analytics', family: 'Water', childLabel: 'Analytics', group: 'util', icon: Droplets, active: activeTab === 'water', onSelect: () => handleTabChange('water') },
+                    { id: 'diesel_logger', label: 'Diesel Logger', family: 'Diesel', childLabel: 'Logger', group: 'util', icon: Fuel, active: activeTab === 'diesel_logger', onSelect: () => handleTabChange('diesel_logger') },
+                    { id: 'diesel', label: 'Diesel Analytics', family: 'Diesel', childLabel: 'Analytics', group: 'util', icon: Fuel, active: activeTab === 'diesel', onSelect: () => handleTabChange('diesel') },
+                    { id: 'electricity_logger', label: 'Electricity Logger', family: 'Electricity', childLabel: 'Logger', countKey: 'pa:electricity_dispute', group: 'util', icon: Zap, active: activeTab === 'electricity_logger', onSelect: () => handleTabChange('electricity_logger') },
+                    { id: 'electricity', label: 'Electricity Analytics', family: 'Electricity', childLabel: 'Analytics', countKey: 'pa:electricity_payment', group: 'util', icon: Zap, active: activeTab === 'electricity', onSelect: () => handleTabChange('electricity') },
                     { id: 'roster', label: 'Roster Management', group: 'ops', icon: CalendarDays, active: activeTab === 'roster', onSelect: () => handleTabChange('roster') },
                     { id: 'stock_reports', label: 'Stock Reports', group: 'ops', icon: Package, active: activeTab === 'stock_reports', onSelect: () => handleTabChange('stock_reports') },
-                    { id: 'procurement', label: 'Procurement', group: 'fin', icon: ShoppingCart, active: activeTab === 'procurement', onSelect: () => handleTabChange('procurement') },
-                    { id: 'payment-tracker', label: 'Payment Tracker', group: 'fin', icon: IndianRupee, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'payment-tracker', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'payment-tracker') },
-                    { id: 'invoices', label: 'Invoice Control', group: 'fin', icon: FileCheck2, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'invoices', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'invoices') },
+                    { id: 'procurement', label: 'Procurement', family: 'Procurement', childLabel: 'Orders', group: 'fin', icon: ShoppingCart, active: activeTab === 'procurement', onSelect: () => handleTabChange('procurement') },
+                    { id: 'payment-tracker', label: 'Payment Tracker', family: 'Procurement', group: 'fin', icon: IndianRupee, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'payment-tracker', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'payment-tracker') },
+                    { id: 'invoices', label: 'Invoice Control', family: 'Procurement', countKey: 'pa:invoice_control', group: 'fin', icon: FileCheck2, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'invoices', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'invoices') },
                     ...(isOrgSuperAdmin ? [
-                        { id: 'po-approvals', label: 'PO Approvals', group: 'fin' as const, icon: FileCheck2, active: activeTab === 'po-approvals', onSelect: () => handleTabChange('po-approvals') },
+                        { id: 'po-approvals', label: 'PO Approvals', family: 'Procurement', countKey: 'pa:po_approval', group: 'fin' as const, icon: FileCheck2, active: activeTab === 'po-approvals', onSelect: () => handleTabChange('po-approvals') },
                     ] : []),
-                    { id: 'bounty', label: 'AOP Bounty', group: 'fin', icon: Target, active: activeTab === 'bounty', onSelect: () => handleTabChange('bounty') },
-                    { id: 'vendor-discovery', label: 'Vendor Discovery (Meera)', group: 'fin', icon: PhoneCall, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'vendor-discovery', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'vendor-discovery') },
+                    { id: 'bounty', label: 'AOP Bounty', family: 'Procurement', countKey: 'pa:aop_bounty', group: 'fin', icon: Target, active: activeTab === 'bounty', onSelect: () => handleTabChange('bounty') },
+                    { id: 'vendor-discovery', label: 'Vendor Discovery (Meera)', family: 'Procurement', group: 'fin', icon: PhoneCall, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'vendor-discovery', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'vendor-discovery') },
                     ...(org ? [
-                        { id: 'meetings', label: 'Meetings (Ira)', group: 'work' as const, icon: Mic, active: activeTab === 'meetings', onSelect: () => handleTabChange('meetings') },
+                        { id: 'meetings', label: 'Meetings (Ira)', family: 'Meetings', group: 'work' as const, icon: Mic, active: activeTab === 'meetings', onSelect: () => handleTabChange('meetings') },
                     ] : []),
                     // Owner 2026-10-29: Meeting Assistant — record a meeting, get notes + tasks (Super Admin's own meetings)
                     ...(isOrgSuperAdmin ? [
-                        { id: 'meeting_assistant', label: 'Meeting Assistant', group: 'work' as const, icon: Mic, active: activeTab === 'meeting_assistant', onSelect: () => handleTabChange('meeting_assistant') },
+                        { id: 'meeting_assistant', label: 'Meeting Assistant', family: 'Meetings', group: 'work' as const, icon: Mic, active: activeTab === 'meeting_assistant', onSelect: () => handleTabChange('meeting_assistant') },
                     ] : []),
-                    { id: 'checklist', label: 'Checklists', group: 'ops', icon: ClipboardCheck, active: activeTab === 'checklist', onSelect: () => handleTabChange('checklist') },
-                    { id: 'ppm', label: 'PPM', group: 'ops', icon: CalendarDays, active: activeTab === 'ppm', onSelect: () => handleTabChange('ppm') },
-                    { id: 'assets', label: 'Assets', group: 'ops', icon: Wrench, active: activeTab === 'assets', onSelect: () => handleTabChange('assets') },
+                    { id: 'checklist', label: 'Checklists', family: 'Maintenance', familyIcon: Wrench, group: 'ops', icon: ClipboardCheck, active: activeTab === 'checklist', onSelect: () => handleTabChange('checklist') },
+                    { id: 'ppm', label: 'PPM', family: 'Maintenance', familyIcon: Wrench, group: 'ops', icon: CalendarDays, active: activeTab === 'ppm', onSelect: () => handleTabChange('ppm') },
+                    { id: 'assets', label: 'Assets', family: 'Maintenance', familyIcon: Wrench, group: 'ops', icon: Wrench, active: activeTab === 'assets', onSelect: () => handleTabChange('assets') },
                     // The vault is reachable at PPM > Digital Audit > Document Bank — three stateful clicks with nothing on the
                     // way naming "documents". This is a direct entry to the same component, not a second copy.
-                    { id: 'document_bank', label: 'Document Bank', group: 'work', icon: FolderLock, active: activeTab === 'document_bank', onSelect: () => handleTabChange('document_bank') },
-                    { id: 'escalation', label: 'Escalation', group: 'people', icon: GitBranch, active: activeTab === 'escalation', onSelect: () => handleTabChange('escalation') },
+                    { id: 'document_bank', label: 'Document Bank', family: 'Documents', familyIcon: FolderLock, group: 'work', icon: FolderLock, active: activeTab === 'document_bank', onSelect: () => handleTabChange('document_bank') },
+                    { id: 'escalation', label: 'Escalation', group: 'admin', icon: GitBranch, active: activeTab === 'escalation', onSelect: () => handleTabChange('escalation') },
                     { id: 'rooms', label: 'Meeting Rooms', group: 'ops', icon: DoorOpen, active: activeTab === 'rooms', onSelect: () => handleTabChange('rooms') },
                     { id: 'crm', label: 'Business Development', group: 'work', icon: TrendingUp, onSelect: () => router.push(`/${org?.id}/crm`) },
-                    ...(org?.id && ['org_super_admin','director'].includes(rawOrgRole) ? [{ id: 'recruitment', label: 'Recruitment', beta: true, group: 'work' as const, icon: Users, badge: <DirectorApprovalBadge orgId={org.id} />, onSelect: () => router.push(`/${org.id}/recruitment?view=director`) }]
+                    ...(org?.id && ['org_super_admin','director'].includes(rawOrgRole) ? [{ id: 'recruitment', label: 'Recruitment', beta: true, group: 'work' as const, icon: Users, badge: <DirectorApprovalBadge orgId={org.id} />, active: activeTab === 'recruitment', onSelect: () => handleTabChange('recruitment') }]
                         : [{ id: 'recruitment', label: 'Recruitment', group: 'people' as const, icon: Users, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> }]),
                     { id: 'tasks', label: 'Task Manager', group: 'work', icon: ClipboardList, active: activeTab === 'tasks', onSelect: () => handleTabChange('tasks') },
-                    { id: 'ai_tickets', label: 'AI Automation', group: 'insights', icon: Bot, active: activeTab === 'ai_tickets', onSelect: () => handleTabChange('ai_tickets') },
-                    { id: 'grievance', label: 'HR & Grievances', group: 'people', icon: ShieldCheck, active: activeTab === 'grievance', onSelect: () => handleTabChange('grievance') },
+                    { id: 'ai_tickets', label: 'AI Automation', family: 'AI & Agents', familyIcon: Bot, group: 'insights', icon: Bot, active: activeTab === 'ai_tickets', onSelect: () => handleTabChange('ai_tickets') },
+                    { id: 'grievance', label: 'HR & Grievances', countKey: 'hr:assigned', group: 'people', icon: ShieldCheck, active: activeTab === 'grievance', onSelect: () => handleTabChange('grievance') },
                 ]}
                 accountItems={[
                     { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
@@ -1086,18 +1093,18 @@ const OrgAdminDashboard = () => {
             />
 
             {/* Main Content */}
-            <main id="main-scroll-container" className={`flex-1 min-w-0 w-full bg-white transition-[margin] duration-300 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main data-shell-content id="main-scroll-container" className={`flex-1 min-w-0 w-full bg-white overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
                 {/* Header: the unified app shell's top bar (owner 2026-11-30). Overview keeps its own title row (with the
                     property selector) on desktop, and Petty Cash (shared content slot) draws its own page header, so on those
                     two the bar is shown on phones and tablets only, where it carries the menu button. */}
                 <AppHeader
                     className={showCommandCenter || dashboardContent !== undefined ? 'lg:hidden' : ''}
-                    title={dashboardContent !== undefined ? (searchParams.get('tab') === 'reimbursements' ? 'Reimbursements' : 'Petty Cash') : showCommandCenter ? 'Dashboard' : (
+                    title={dashboardContent !== undefined ? dashboardTitle : showCommandCenter ? 'Dashboard' : (
                         <span className="capitalize">{activeTab === 'ppm' ? 'Planned Preventive Maintenance' : activeTab.replace(/_/g, ' ')}</span>
                     )}
                     subtitle={showCommandCenter || dashboardContent !== undefined ? undefined : <span className="hidden md:inline">Manage your organization&apos;s resources.</span>}
                     onOpenMenu={() => setSidebarOpen(true)}
-                    property={showCommandCenter || dashboardContent !== undefined ? undefined : (renderPropertySelector() || undefined)}
+                    property={showCommandCenter || dashboardContent !== undefined ? undefined : renderPropertySelector(activeTab === 'requests' ? 'hidden lg:block' : '')}
                     actions={activeTab === 'requests' ? (
                         <>
                             {/* Owner 2026-11-15: New button beside the "Requests" heading on phones */}
@@ -1126,7 +1133,7 @@ const OrgAdminDashboard = () => {
                 the same selectedPropertyId via the propertyId prop. */}
             {showCommandCenter ? (
                 <>
-                    <div className="flex items-center justify-between gap-4 mb-6">
+                    <div className="mb-4 flex flex-col gap-2 sm:mb-6 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                         <div>
                             <h1 className="text-2xl md:text-3xl font-display font-semibold text-text-primary tracking-tight">Dashboard</h1>
                             <p className="hidden md:block text-text-tertiary text-xs font-body font-medium mt-1">
@@ -1498,6 +1505,18 @@ const OrgAdminDashboard = () => {
                         {activeTab === 'meetings' && org && (
                             <div className="w-full min-h-screen bg-white">
                                 <MeetingsHome orgId={org.id} embedded />
+                            </div>
+                        )}
+
+                        {activeTab === 'recruitment' && org && (
+                            <div className="w-full space-y-4">
+                                <div className="flex flex-wrap items-center justify-end">
+                                    <Link href={`/${org.id}/recruitment?view=director`}
+                                        className="inline-flex items-center gap-1.5 rounded-full border border-border px-3.5 py-2 text-xs font-bold text-text-primary transition-colors hover:bg-muted">
+                                        Open Recruitment workspace <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                                    </Link>
+                                </div>
+                                <DirectorDashboard orgId={org.id} refreshVersion={0} />
                             </div>
                         )}
 
@@ -2982,7 +3001,7 @@ const VisitorsTab = ({ properties, selectedPropertyId }: { properties: any[], se
                                             <div className="flex items-center gap-3">
                                                 {visitor.photo_url ? (
                                                     <img
-                                                        src={visitor.photo_url}
+                                                        src={maskStorageUrl(visitor.photo_url)}
                                                         alt={visitor.name}
                                                         className="w-10 h-10 rounded-full object-cover border-2 border-slate-100"
                                                     />
@@ -3065,7 +3084,7 @@ const VisitorsTab = ({ properties, selectedPropertyId }: { properties: any[], se
                                 <div className="flex items-center gap-4">
                                     {selectedVisitor.photo_url ? (
                                         <img
-                                            src={selectedVisitor.photo_url}
+                                            src={maskStorageUrl(selectedVisitor.photo_url)}
                                             alt={selectedVisitor.name}
                                             className="w-20 h-20 rounded-2xl object-cover border-4 border-white/30"
                                         />

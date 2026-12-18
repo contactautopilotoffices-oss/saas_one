@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ChevronRight, ClipboardList, Eye, Link2, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import { ArrowLeft, ChevronRight, ClipboardList, Download, Eye, Link2, Plus, RefreshCw, Sheet, Sparkles } from 'lucide-react';
 import { addImportedQuestions, definition, MAX_PASTE_LENGTH, newQuestion, PAGE_SIZE, type Definition, type Detail, type FormRow, type ManagedForm, type Overview } from '@/backend/lib/hr-forms/schema';
-import FormResults, { FormSummary } from './FormResults';
-import QuestionEditor from './QuestionEditor';
+import FormResults from './FormResults';
+import FormReports from './FormReports';
+import FormSettings from './FormSettings';
+import QuestionEditor, { Switch } from './QuestionEditor';
 import { RespondentForm } from './RespondentForm';
 import { formRequest } from './request';
 import { button, card, field, label, muted, primary, tab } from './styles';
@@ -14,7 +16,7 @@ const statuses = { draft: 'Draft', open: 'Accepting responses', closed: 'Closed'
 export default function FormsWorkspace({ orgId, formId }: { orgId: string; formId?: string }) {
   const endpoint = '/api/hr/forms?orgId=' + encodeURIComponent(orgId);
   return <div className="w-full max-w-full space-y-5 pb-12 text-slate-900 dark:text-slate-100">
-    {formId ? <Editor key={formId} endpoint={endpoint} id={formId} /> : <Library endpoint={endpoint} />}
+    {formId ? <Editor key={formId} endpoint={endpoint} orgId={orgId} id={formId} /> : <Library endpoint={endpoint} />}
   </div>;
 }
 
@@ -67,10 +69,12 @@ function Library({ endpoint }: { endpoint: string }) {
   </>;
 }
 
-function Editor({ endpoint, id }: { endpoint: string; id: string }) {
+function Editor({ endpoint, orgId, id }: { endpoint: string; orgId: string; id: string }) {
   const [data, setData] = useState<(Detail & { page: number }) | null>(null);
   const [draft, setDraft] = useState<ManagedForm | null>(null);
   const [view, setView] = useState<'Questions' | 'Responses' | 'Settings'>('Questions');
+  const [part, setPart] = useState<'Summary' | 'Individual' | 'Reports'>('Summary');
+  const [sheetsConnect, setSheetsConnect] = useState(false);
   const [preview, setPreview] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [page, setPage] = useState(0);
@@ -131,6 +135,27 @@ function Editor({ endpoint, id }: { endpoint: string; id: string }) {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
+  async function openSheets() {
+    setError(''); setNotice(''); setSheetsConnect(false); setBusy(true);
+    const opened = window.open('', '_blank');
+    try {
+      const { url } = await formRequest<{ url: string }>(endpoint, { action: 'sheets', id });
+      if (opened) opened.location.href = url; else window.location.assign(url);
+      setNotice('Opened the responses in Google Sheets.');
+    } catch (e) {
+      opened?.close();
+      const message = (e as Error).message;
+      setError(message);
+      setSheetsConnect(/connect google sheets/i.test(message));
+    } finally { setBusy(false); }
+  }
+  async function connectSheets() {
+    setError(''); setBusy(true);
+    try {
+      const { url } = await formRequest<{ url: string }>('/api/candidates/providers', { orgId, provider: 'google_sheets', action: 'connect' });
+      window.location.assign(url);
+    } catch (e) { setError((e as Error).message); setBusy(false); }
+  }
   const shareUrl = sharing && form ? window.location.origin + '/f/' + form.share_token : '';
   function showShare() {
     if (draft || form?.status !== 'open') { void save('open', true); return; }
@@ -158,7 +183,7 @@ function Editor({ endpoint, id }: { endpoint: string; id: string }) {
           {form.status === 'draft' ? 'Publish & share' : form.status === 'closed' ? 'Reopen & share' : draft ? 'Save & share' : 'Share form'}</button>
       </div>
     </header>
-    {error && <p role="alert" className="text-error">{error}</p>}
+    {error && <p role="alert" className="text-error">{error}{sheetsConnect && <button className={button + ' ml-2'} disabled={busy} onClick={connectSheets}>Connect Google Sheets</button>}</p>}
     {notice && <p role="status" className={muted}>{notice}</p>}
     {sharing && data.form.status === 'open' && <section className={card + ' space-y-3 p-5'}>
       <label className={label}>Respondent link<input className={field} readOnly value={shareUrl} onFocus={e => e.target.select()} /></label>
@@ -168,18 +193,18 @@ function Editor({ endpoint, id }: { endpoint: string; id: string }) {
         catch { setNotice('Select the respondent link above and copy it.'); }
       }}>Copy link</button><button className={button} onClick={() => setSharing(false)}>Done</button></div>
     </section>}
-    <nav aria-label="Form sections" className="flex flex-wrap gap-1 border-b border-slate-200 pb-2 dark:border-slate-800">
+    <nav aria-label="Form sections" className="flex flex-wrap justify-center gap-2 border-b border-slate-200 dark:border-slate-800">
       {(['Questions', 'Responses', 'Settings'] as const).map(name => <button key={name} disabled={filling} aria-current={view === name ? 'page' : undefined}
-        className={view === name ? primary : tab} onClick={() => {
+        className={'min-h-11 border-b-[3px] px-4 text-[15px] font-semibold transition-colors ' + (view === name ? 'border-[#587e85] text-[#3d5a60] dark:text-[#9fc0c6]' : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-300')}
+        onClick={() => {
           if (name === 'Responses' && view !== name && !busy) refresh(0);
           setView(name);
         }}>{name}{name === 'Responses' && ' (' + data.form.response_count + ')'}</button>)}
     </nav>
-    {view === 'Questions' ? <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(240px,30%)]">
-      <fieldset disabled={locked} className="min-w-0 space-y-4">
+    {view === 'Questions' ? <fieldset disabled={locked} className="mx-auto w-full max-w-3xl min-w-0 space-y-4">
         <section className={card + ' space-y-3 p-5'}>
           <label className={label}><span>Paste questions and options</span>
-            <textarea className={field} rows={4} value={pasted} onChange={e => setPasted(e.target.value)}
+            <textarea className={field} rows={3} value={pasted} onChange={e => setPasted(e.target.value)}
               placeholder={'Which shift do you prefer? Morning / Evening / Night\nWhat would make your shift easier?'} /></label>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className={muted}>{pasted.trim().length > MAX_PASTE_LENGTH ? 'Paste up to 16,000 characters at a time.' : 'AI adds editable questions to this form.'}</p>
@@ -188,17 +213,32 @@ function Editor({ endpoint, id }: { endpoint: string; id: string }) {
           </div>
         </section>
         <QuestionEditor form={form} onChange={v => { setDraft({ ...form, ...v }); setNotice(''); }} />
-      </fieldset>
-      <FormSummary data={data} />
-    </div> : view === 'Responses' ? <>
-      <button className={button} disabled={busy} onClick={() => refresh(0)}><RefreshCw size={15} />Refresh responses</button>
-      <FormResults data={data} page={data.page} setPage={refresh} onAnalyse={analyse} busy={busy} />
-    </> : <section className={card + ' space-y-3 p-5'}>
-      <h2 className="font-bold">Response collection</h2>
+      </fieldset> : view === 'Responses' ? <div className="mx-auto w-full max-w-5xl space-y-4">
+      <section className={card + ' space-y-4 p-5 sm:px-7'} aria-label="Responses overview">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="mr-auto text-3xl font-medium">{data.form.response_count} {data.form.response_count === 1 ? 'response' : 'responses'}</h2>
+          <button className={button} disabled={busy || !data.form.response_count} onClick={openSheets}><Sheet size={16} className="text-green-700" />Open in Google Sheets</button>
+          <a className={button + (data.form.response_count ? '' : ' pointer-events-none opacity-50')} aria-disabled={!data.form.response_count}
+            href={endpoint + '&id=' + encodeURIComponent(id) + '&export=xlsx'} download><Download size={16} />Download Excel</a>
+          <button className={button} disabled={busy} onClick={() => refresh(data.page)} aria-label="Refresh responses"><RefreshCw size={15} /></button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Response views">
+            {(['Summary', 'Individual', 'Reports'] as const).map(name => <button key={name} aria-pressed={part === name}
+              className={part === name ? primary : tab} onClick={() => setPart(name)}>{name}</button>)}
+          </div>
+          {data.form.status !== 'draft' && <label className="flex items-center gap-3 text-sm font-semibold">Accepting responses
+            <Switch label="Accepting responses" checked={data.form.status === 'open'} onChange={on => { void save(on ? 'open' : 'closed'); }} /></label>}
+        </div>
+      </section>
+      {part === 'Reports' ? <FormReports endpoint={endpoint} id={id} responses={data.form.response_count} />
+        : <FormResults data={data} page={data.page} setPage={refresh} onAnalyse={analyse} busy={busy} part={part === 'Summary' ? 'summary' : 'individual'} />}
+    </div> : <FormSettings form={form} onChange={v => { setDraft({ ...form, ...v }); setNotice(''); }} collection={<section className={card + ' space-y-3 p-5 sm:px-7'}>
+      <h2 className="text-lg font-semibold">Response collection</h2>
       <p className={muted}>{form.status === 'open' ? 'The shared link is accepting responses.' :
         form.status === 'closed' ? 'Reopen this form to collect responses using the same link.' : 'Publish this form to start collecting responses.'}</p>
       <button className={button} disabled={busy} onClick={form.status === 'open' ? () => save('closed') : showShare}>
         {form.status === 'open' ? 'Close responses' : form.status === 'closed' ? 'Reopen responses' : 'Publish form'}</button>
-    </section>}
+    </section>} />}
   </>;
 }

@@ -3,6 +3,7 @@ import { FileText, Plus, CheckCircle2, User, Loader2, ShieldCheck, UserCheck, Se
 import { formatDistanceToNow } from 'date-fns';
 import { createClient } from '@/frontend/utils/supabase/client';
 import ComparativeFileInput from '../procurement/ComparativeFileInput';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 export default function ProcurementComparativeFlow({ 
     request, 
@@ -229,7 +230,7 @@ export default function ProcurementComparativeFlow({
                                         )}
                                     </div>
                                     {comp.file_url ? (
-                                        <a href={comp.file_url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-[10px] font-bold text-primary hover:underline bg-primary/10 px-2 py-1 rounded-md">
+                                        <a href={maskStorageUrl(comp.file_url)} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-[10px] font-bold text-primary hover:underline bg-primary/10 px-2 py-1 rounded-md">
                                             <FileText className="w-3 h-3" /> View File
                                         </a>
                                     ) : (

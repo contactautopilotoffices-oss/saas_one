@@ -40,13 +40,14 @@ export async function POST(request: Request) {
   }
   try {
     const deps = defaultFlowDeps(auth.orgId);
-    return NextResponse.json(await approvalAction(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body, {
+    const result = await approvalAction(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body, {
       ...deps,
       createMeeting: defaultInterviewDeps(new URL(request.url).origin, auth.orgId).createMeeting,
       async discardMeeting(userId, meetingId) {
         const { MeetingService } = await import('@/task-manager/meetings/MeetingService');
         await MeetingService.discard(userId, meetingId);
       },
-    }), { headers });
+    });
+    return NextResponse.json(result, { headers });
   } catch (error) { return errorResponse(error, 'Could not save this recruitment step.'); }
 }

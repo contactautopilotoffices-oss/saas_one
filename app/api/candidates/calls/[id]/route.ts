@@ -13,7 +13,7 @@ const notFound = () => NextResponse.json({ error: "Not found" }, { status: 404 }
 
 /** One call with its transcript and result (the Calls tab polls this while a call is being read). Query: orgId. */
 export async function GET(request: Request, { params }: Params) {
-  const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"));
+  const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"), "hr");
   if (auth.error) return auth.error;
   const { id } = await params;
   if (!UUID.test(id)) return notFound();
@@ -28,7 +28,7 @@ export async function GET(request: Request, { params }: Params) {
 
 /** Remove the call: the row is kept marked deleted; the recording's bytes leave storage. Query: orgId. */
 export async function DELETE(request: Request, { params }: Params) {
-  const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"));
+  const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"), "hr");
   if (auth.error) return auth.error;
   const { id } = await params;
   if (!UUID.test(id)) return notFound();
@@ -46,7 +46,7 @@ export async function DELETE(request: Request, { params }: Params) {
 export async function PATCH(request: Request, { params }: Params) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
-  const auth = await requireCandidateAccess(body.orgId);
+  const auth = await requireCandidateAccess(body.orgId, "hr");
   if (auth.error) return auth.error;
   const { id } = await params;
   if (!UUID.test(id)) return notFound();

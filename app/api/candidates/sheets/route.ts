@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
 
 import { MAX_UPLOAD_BYTES, SUPPORTED_SHEET_EXTENSIONS, UPLOAD_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import { autoFixSheet } from "@/backend/lib/candidates/ai-fix";
 import { findLiveSheetByName, importSheet } from "@/backend/lib/candidates/import";
 import { indexPending } from "@/backend/lib/candidates/indexing";
 import { loadRecruitmentConfig } from "@/backend/lib/candidates/requisitions";
@@ -13,7 +14,8 @@ import { actorFor, errorResponse, rateLimited, requireCandidateAccess } from "..
 
 export const runtime = "nodejs";
 // Import runs in the request; the embeddings run afterwards, bounded by the same limit.
-export const maxDuration = 60;
+// Owner 2026-12-15: approving a big sheet (many rows matched to existing candidates) can run past a minute.
+export const maxDuration = 300;
 
 /** Sheets: live ones, or deleted ones with ?deleted=1. */
 export async function GET(request: Request) {
@@ -88,7 +90,12 @@ export async function POST(request: Request) {
     let mapping:unknown={};
     try { mapping=JSON.parse(String(form.get('mapping')??'{}')); } catch { return NextResponse.json({error:'Invalid column mapping.'},{status:400}); }
     let corrections:unknown={};try{corrections=JSON.parse(String(form.get('corrections')??'{}'));}catch{return NextResponse.json({error:'Invalid row corrections.'},{status:400});}
-    const review=await reviewSheet(auth.admin,{orgId:auth.orgId,userId:auth.user.id,bytes,fileName:file.name,mapping,corrections,headerRow:form.get('headerRow')??0,options:{mode:mode??'new',source,existingId:existing?.id??null,existingUpdatedAt:existing?.updated_at??null},reviewId:typeof form.get('reviewId')==='string'?String(form.get('reviewId')):null});
+    // Owner 2026-12-15: role names chosen in the preview (per role in the sheet, or one role for every row).
+    let roles:unknown={};try{roles=JSON.parse(String(form.get('roles')??'{}'));}catch{return NextResponse.json({error:'Invalid role names.'},{status:400});}
+    const roleForAll=typeof form.get('roleForAll')==='string'?String(form.get('roleForAll')):null;
+    // Owner 2026-12-15: columns cut in two ("Company / Designation"), as the preview showed them.
+    let splits:unknown={};try{splits=JSON.parse(String(form.get('splits')??'{}'));}catch{return NextResponse.json({error:'Invalid column splits.'},{status:400});}
+    const review=await reviewSheet(auth.admin,{orgId:auth.orgId,userId:auth.user.id,bytes,fileName:file.name,mapping,corrections,roles,roleForAll,splits,headerRow:form.get('headerRow')??0,options:{mode:mode??'new',source,existingId:existing?.id??null,existingUpdatedAt:existing?.updated_at??null},reviewId:typeof form.get('reviewId')==='string'?String(form.get('reviewId')):null});
     if(review.preview) return NextResponse.json({preview:review.preview});
     const parsed=review.parsed;
     const actor = await actorFor(auth.admin, auth.user);
@@ -110,9 +117,10 @@ export async function POST(request: Request) {
     }
     const saved=await auth.admin.from('candidate_import_reviews').update({status:'applied'}).eq('id',review.reviewId).eq('organization_id',auth.orgId);
     if(saved.error) console.error('[candidates] import review completion',saved.error);
-    after(() => indexPending(auth.admin, auth.orgId));
-
     const { sheetId, ...counts } = result;
+    after(() => indexPending(auth.admin, auth.orgId));
+    // Owner 2026-12-16: the AI fixes the flagged rows on its own once the reply is sent; what it cannot fix stays in View issues.
+    after(() => autoFixSheet(auth.admin, { orgId: auth.orgId, userId: auth.user.id, sheetId }));
     // Phase 2: stored resumes whose email or phone matches a new row are linked now, so the summary can say how many
     // of the sheet's candidates have one. Quick (database only); never fails the import.
     await linkUnmatched(auth.admin, auth.orgId);

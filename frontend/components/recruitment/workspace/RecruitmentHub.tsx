@@ -7,6 +7,8 @@ import { RequisitionDrawer } from '@/frontend/components/recruitment/Requisition
 import HubBars from './HubBars';
 import DashboardScorecards from './DashboardScorecards';
 import HubCandidates from './HubCandidates';
+import { hrDirectorFallback } from '@/backend/lib/candidates/requisition-progress';
+import ApplicationFollowups from './ApplicationFollowups';
 import { INTERVIEW_STATUS_LABELS, OFFER_STATUS_LABELS, STATUS_LABELS, type CandidateRecord, type CandidateListResponse, type RecruitmentDashboard, type RequisitionListResponse } from '@/backend/lib/candidates/types';
 import { api, NO_ACCESS_MESSAGE, qs } from '@/frontend/components/candidates/api';
 import CandidateDetails from '@/frontend/components/candidates/CandidateDetails';
@@ -293,6 +295,7 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
             {tab === 'insights' && <div role="tabpanel" id="hub-panel-insights" aria-labelledby="hub-tab-insights"><HubInsights data={data} /></div>}
 
             {tab === 'overview' && <div role="tabpanel" id="hub-panel-overview" aria-labelledby="hub-tab-overview" className="flex flex-col gap-4">
+            <ApplicationFollowups key={orgId} orgId={orgId} />
             <div className={hasEmails?'halo-top':undefined}>
                 {hasEmails && (
                     <section aria-label="Important recruitment emails" className={`${GLASS} flex h-96 min-w-0 flex-col gap-2 p-5`}>

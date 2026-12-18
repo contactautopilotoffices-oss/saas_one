@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/frontend/utils/supabase/client";
 import Loader from "@/frontend/components/ui/Loader";
 import AppZoom from "@/frontend/components/layout/AppZoom";
+import PropertyFinanceSlot from "@/frontend/components/layout/PropertyFinanceSlot";
 
 
 export default function PropertyLayout({
@@ -186,7 +187,8 @@ export default function PropertyLayout({
         );
     }
 
-    return <><AppZoom />{children}</>;
+    // Petty Cash and Reimbursements open inside the console (?tab=…), so moving to and from them never leaves this tree.
+    return <><AppZoom /><PropertyFinanceSlot>{children}</PropertyFinanceSlot></>;
 }
 
 /**

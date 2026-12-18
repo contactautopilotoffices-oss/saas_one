@@ -8,6 +8,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import VMSFaceCheckIn from './VMSFaceCheckIn';
 import VMSFaceAdminPanel from './VMSFaceAdminPanel';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 // What reception sees about the host voice call on a pending visit.
 const HOST_CALL_LABELS: Record<string, string> = {
@@ -567,7 +568,7 @@ const VMSFaceDashboard: React.FC<VMSFaceDashboardProps> = ({ orgId, propertyId, 
                                             <div className="flex items-center gap-3">
                                                 {visitor.photo_url ? (
                                                     <img
-                                                        src={visitor.photo_url}
+                                                        src={maskStorageUrl(visitor.photo_url)}
                                                         alt={visitor.name}
                                                         className="w-10 h-10 rounded-full object-cover border-2 border-slate-100"
                                                     />
@@ -717,7 +718,7 @@ const VMSFaceDashboard: React.FC<VMSFaceDashboardProps> = ({ orgId, propertyId, 
                                     <div className="flex items-center gap-3">
                                         {visitor.photo_url ? (
                                             <img
-                                                src={visitor.photo_url}
+                                                src={maskStorageUrl(visitor.photo_url)}
                                                 alt={visitor.name}
                                                 className="w-12 h-12 rounded-full object-cover border-2 border-white shadow-sm"
                                             />
@@ -820,7 +821,7 @@ const VMSFaceDashboard: React.FC<VMSFaceDashboardProps> = ({ orgId, propertyId, 
                                 <div className="flex items-center gap-4">
                                     {selectedVisitor.photo_url ? (
                                         <img
-                                            src={selectedVisitor.photo_url}
+                                            src={maskStorageUrl(selectedVisitor.photo_url)}
                                             alt={selectedVisitor.name}
                                             className="w-20 h-20 rounded-2xl object-cover border-4 border-white/30"
                                         />

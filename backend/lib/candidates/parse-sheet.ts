@@ -3,7 +3,7 @@
  * Columns are matched by name, loosely ("Total Exp(In)", "Total Experience" and "Exp" all mean total experience),
  * so a sheet with extra, missing or reordered columns still imports. Unknown columns are kept in `raw` for audit.
  */
-import {ingestionBirthDate,preserveSourceFields,collectMappedCells,ingestionDetails,ingestionExperience,ingestionSalary,uniqueHeaders} from './ingestion-fields';
+import {ingestionBirthDate,preserveSourceFields,collectMappedCells,ingestionDetails,ingestionExperience,ingestionSalary,splitColumns,uniqueHeaders} from './ingestion-fields';
 import * as XLSX from "xlsx";
 
 import { MAX_SHEET_ROWS } from "./config";
@@ -22,8 +22,8 @@ import {
 } from "./normalize";
 import type { CandidateProfileFields, RecordStatus } from "./types";
 
-import { SHEET_FIELDS, type SheetField, type SheetMapping } from "./sheet-fields";
-export { SHEET_FIELDS, type SheetField, type SheetMapping } from "./sheet-fields";
+import { SHEET_FIELDS, type SheetField, type SheetMapping, type SheetSplit, type SheetSplits } from "./sheet-fields";
+export { SHEET_FIELDS, type SheetField, type SheetMapping, type SheetSplit, type SheetSplits } from "./sheet-fields";
 
 /** Header text -> lower-case letters and digits only. "Notice Period (In Days)" -> "noticeperiodindays". */
 export function headerKey(header: unknown): string {
@@ -37,6 +37,13 @@ export function fieldForHeader(header: unknown): SheetField | null {
   if(k==='timestamp'||k==='applicationtimestamp')return 'applicationTimestamp';
   if(k==='emailaddress')return 'formAccountEmail';
   if(k.includes('whichposition')||k==='positionapplied')return 'role';
+  // Owner 2026-12-15: internship forms ask "Which department would you like to intern with?"; the answer is the role.
+  if(/^which(department|role|profile|post|job|team|domain)/.test(k))return 'role';
+  // "Upload your updated Resume/CV." holds the resume link (a Drive file).
+  if(/^(upload|attach|share)/.test(k)&&(k.includes('resume')||k.endsWith('cv')))return 'resumeLinks';
+  // A "Rejected" / "Candidate status" column is HR's verdict: read as the remark, which sets the status.
+  if(/^(rejected|rejection|rejectionreason|rejectedby|candidatestatus|finalstatus|hrstatus|screeningstatus|applicationstatus)$/.test(k))return 'remark';
+  if(/^(course|degree|coursedegree|qualification|highestqualification)/.test(k))return 'educationQualification';
   if(k.includes('ifothers'))return 'otherPosition';
   if(k.includes('educationqual'))return 'educationQualification';
   if(k==='yearsofexperience')return 'totalExp';
@@ -113,7 +120,7 @@ export interface SheetRow {
 }
 
 export interface ParsedSheet {
-  columns?: {header:string;field:SheetField|null}[];
+  columns?: {header:string;field:SheetField|null;split?:SheetSplit}[];
   headerRow?: number;
   worksheet: string;
   rows: SheetRow[];
@@ -257,7 +264,7 @@ function rowList(rowNumbers: number[]): string {
 }
 
 /** Parse a workbook. Uses the first worksheet that has a recognisable header row. */
-export function parseSheet(data: Uint8Array, fileName: string, mapping?: SheetMapping, headerRow = 0): ParsedSheet {
+export function parseSheet(data: Uint8Array, fileName: string, mapping?: SheetMapping, headerRow = 0, splits?: SheetSplits): ParsedSheet {
   const isCsv = /\.csv$/i.test(fileName);
   let workbook: XLSX.WorkBook;
   try {
@@ -268,8 +275,11 @@ export function parseSheet(data: Uint8Array, fileName: string, mapping?: SheetMa
   }
 
   const warnings: string[] = [];
-  for (const name of workbook.SheetNames) {
-    const grid = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[name], { header: 1, raw: true, defval: null, blankrows: true });
+  // Owner 2026-12-15: a worksheet with a real candidate header row comes before one without (a "Summary" tab first),
+  // so the fallback below (first non-empty row, for HR to map) never picks a summary over the candidate list.
+  const sheets = workbook.SheetNames.map((name) => ({ name, grid: XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[name], { header: 1, raw: true, defval: null, blankrows: true }) }));
+  const ordered = headerRow ? sheets : [...sheets.filter((s) => findHeader(s.grid) !== null), ...sheets.filter((s) => findHeader(s.grid) === null)];
+  for (const { name, grid } of ordered) {
     const headerIndex = headerRow ? headerRow-1 : findHeader(grid) ?? (mapping ? grid.findIndex(row=>row.some(cell=>cellText(cell)!=="")) : null);
     if (headerIndex === null || headerIndex<0 || headerIndex>=grid.length) continue;
 
@@ -294,7 +304,8 @@ export function parseSheet(data: Uint8Array, fileName: string, mapping?: SheetMa
         throw new SheetError(`The sheet has more than ${MAX_SHEET_ROWS.toLocaleString("en-IN")} rows. Split it into smaller files.`);
       }
       const raw: Record<string, string> = {};
-      const mapped=collectMappedCells(fields,line);
+      const cut=splitColumns(headers,fields,line,splits);
+      const mapped=collectMappedCells(cut.fields,cut.line);
       const cells=mapped.cells;
       line.forEach((cell, c) => {
         const text = cellText(cell);
@@ -314,7 +325,7 @@ export function parseSheet(data: Uint8Array, fileName: string, mapping?: SheetMa
       const many = repeatedHeaders.length > 1;
       warnings.push(`${many ? "Rows" : "Row"} ${rowList(repeatedHeaders)} ${many ? "repeat" : "repeats"} the column names; read as column names, not as candidates.`);
     }
-    return { worksheet: name, rows, fields: [...seen], warnings, columns: headers.map((header,i)=>({header,field:fields[i]})), headerRow:headerIndex+1 };
+    return { worksheet: name, rows, fields: [...seen], warnings, columns: headers.map((header,i)=>splits?.[header]?{header,field:null,split:splits[header]}:{header,field:fields[i]}), headerRow:headerIndex+1 };
   }
   throw new SheetError(
     'No header row found. The first rows must include a "Candidate Name" column and at least two others (e.g. Role, Location, Total Exp).',

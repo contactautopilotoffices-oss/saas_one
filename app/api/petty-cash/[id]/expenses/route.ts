@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolvePettyCashAccess, isPettyCashAccessError, readOrgId } from '@/backend/lib/pettyCash/access';
 import { pcRequest, pcError, isUuid } from '@/backend/lib/pettyCash/api';
-import { detectDuplicateExpense } from '@/backend/lib/pettyCash/fraudDetection';
+import { detectDuplicateExpense, findReusedReceipt } from '@/backend/lib/pettyCash/fraudDetection';
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     const body = await request.json().catch(() => null);
@@ -37,33 +37,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
 
     // Check if uploaded document was already attached to an active expense
-    if (Array.isArray(body.documents) && body.documents.length > 0) {
-        const uploadIds = body.documents.map((d: any) => d.upload_id).filter(Boolean);
-        if (uploadIds.length > 0) {
-            const { data: existingDoc } = await supabaseAdmin
-                .from('petty_cash_documents')
-                .select('id, upload_id, request_id, file_name, expense_id, request:petty_cash_requests(request_no)')
-                .in('upload_id', uploadIds)
-                .not('expense_id', 'is', null)
-                .limit(1)
-                .maybeSingle();
-
-            if (existingDoc && existingDoc.expense_id) {
-                const { data: docExpense } = await supabaseAdmin
-                    .from('petty_cash_expenses')
-                    .select('review_status')
-                    .eq('id', existingDoc.expense_id)
-                    .maybeSingle();
-
-                if (docExpense && !['rejected', 'withdrawn'].includes(docExpense.review_status)) {
-                    const reqNo = (existingDoc.request as any)?.request_no || 'another request';
-                    return NextResponse.json({
-                        error: `Duplicate receipt file: '${existingDoc.file_name}' was already claimed for an expense in ${reqNo}. Reusing bills/receipts is blocked.`
-                    }, { status: 409 });
-                }
-            }
-        }
-    }
+    const reusedReceipt = await findReusedReceipt(body.documents);
+    if (reusedReceipt) return NextResponse.json({ error: reusedReceipt }, { status: 409 });
 
     const { data, error } = await supabaseAdmin.rpc('pc_expense', { actor: access.user.id, rid: id, body });
     if (!error && data) {

@@ -21,6 +21,9 @@ export type Settings = {
   verificationEmail?: string;
   defaultOutcome: string;
   siteHeads?: Record<string, string>;
+  welcomeMessage?: string;
+  activationSubject?: string;
+  activationEmail?: string;
   exportUsers?: string[];
   itOwners?: string[];
   adminOwners?: string[];
@@ -88,6 +91,11 @@ export function OnboardingSettings({ config: c, revision, people, hrPeople, site
       };
     }
     if (kind === 'export') config.exportUsers = f.getAll('users');
+    if (kind === 'portal') {
+      config.welcomeMessage = value('welcomeMessage');
+      config.activationSubject = value('activationSubject');
+      config.activationEmail = value('activationEmail');
+    }
     if (kind === 'tickets') {
       config.itOwners = f.getAll('itOwners');
       config.adminOwners = f.getAll('adminOwners');
@@ -151,6 +159,7 @@ export function OnboardingSettings({ config: c, revision, people, hrPeople, site
             tickets: 'IT and asset requests',
             grade: 'Probation by grade',
             letters: 'Approved letter templates',
+            portal: 'Candidate portal and activation email',
             owner: 'Location HR owner',
             site_head: 'Site Head access',
             delegate: 'Dated delegation',
@@ -261,6 +270,23 @@ export function OnboardingSettings({ config: c, revision, people, hrPeople, site
               All letters accept {'{{name}} and {{role}}'}. Appointment letters also accept{' '}
               {'{{joiningDate}}, {{location}}, {{department}}, {{offerRef}} and {{ctc}}'}. Probation letters
               accept {'{{employee_code}} and {{end_date}}'}.
+            </p>
+          </>
+        )}
+        {kind === 'portal' && c && (
+          <>
+            <Field label='Welcome message on the candidate portal'>
+              <textarea rows={6} className={K_FIELD} name='welcomeMessage' maxLength={4000} defaultValue={c.welcomeMessage} />
+            </Field>
+            <Field label='Activation email subject'>
+              <input className={K_FIELD} name='activationSubject' maxLength={200} defaultValue={c.activationSubject} />
+            </Field>
+            <Field label='Activation email'>
+              <textarea rows={8} className={K_FIELD} name='activationEmail' maxLength={8000} defaultValue={c.activationEmail} />
+            </Field>
+            <p className='text-sm sm:col-span-2'>
+              Leave a box empty to use the standard wording. The activation email accepts{' '}
+              {'{{name}}, {{role}}, {{employee_code}}, {{location}} and {{joining_date}}'}.
             </p>
           </>
         )}

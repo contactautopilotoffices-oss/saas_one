@@ -18,14 +18,21 @@ test('Search retries loading, sends to all matches, and audits selected exports'
   const record={id:'record',candidateId:'person',fullName:'Test',email:'test@example.test',phone:null,currentOrganization:null,currentDesignation:null,location:null,totalExpMonths:null,role:null,candidateSource:null,sourcingDate:null,relevantExpMonths:null,noticePeriodDays:null,currentInhand:null,expectedInhand:null,remark:null,status:'new',sheetId:null,sourceRow:null,createdAt:'2026-01-01',updatedAt:'2026-01-01'};
   await page.route('**/api/**',route=>{
    const url=new URL(route.request().url());
+   if(url.pathname.endsWith('/rank')) return route.fulfill({json:{aiRanked:true,matchingCount:43,comparedCount:4,notices:[],
+    results:[92,80,79,null].map((matchPercent,i)=>({rank:i+1,matchPercent,record:{...record,id:'row-'+i,fullName:'Applicant '+i},criteria:[],reasons:[],missing:[],summary:''}))}});
    if(url.pathname.endsWith('/audit')){assert.equal(route.request().postDataJSON().count,1);return route.fulfill({status:auditOk?200:503,json:auditOk?{ok:true}:{error:'Unavailable'}});}
    if(url.pathname.endsWith('/filter')) {
     searchReads++;
     if (searchReads === 1 && width === 390) return route.abort('internetdisconnected');
     if (searchReads === 1) return route.fulfill({status:503,json:{error:'Search temporarily unavailable'}});
-    return route.fulfill({json:{records:[record],total:43,blankCount:0,page:1,pageSize:20,resumeFields:true}});
+    const {filters}=route.request().postDataJSON();
+    const total=43-(filters.company ? 8 : 0)-(filters.locations.length ? 2 : 0);
+    return route.fulfill({json:{records:[record],total,blankCount:0,page:1,pageSize:20,resumeFields:true}});
    }
+   if(url.pathname.endsWith('/options') && url.searchParams.get('field')==='resumeSourcedRole')
+    return route.fulfill({json:{options:[{text:'BMS Operator',kind:'Designation',count:43}]}});
    if(url.pathname.endsWith('/positions')) { positionReads++;return route.fulfill({json:{positions:[{id:'position-1',title:'Engineer',location:'Bengaluru'}]}}); }
+   if(url.pathname.endsWith('/positions/position-1')) return route.fulfill({json:{position:{id:'position-1',title:'Engineer',filters:{company:'Acme',locations:['Bengaluru']}}}});
    if(url.pathname.endsWith('/outreach/settings')) return route.fulfill({json:{settings:{templates:[{id:'wa_job_opening',channel:'whatsapp'}]}}});
    if(url.pathname.endsWith('/outreach/campaigns')) return route.fulfill({json:route.request().method()==='GET'?{mailboxes:[]}:
     {campaign:{id:'campaign-1',status:'done',counts:{sent:43,queued:0,sending:0,failed:0,unknown:0,skipped:0}},done:true}});
@@ -37,6 +44,11 @@ test('Search retries loading, sends to all matches, and audits selected exports'
   await page.getByRole('button',{name:'Retry search'}).click();
   const all=page.getByRole('button',{name:'Message all 43 matches'});
   await all.waitFor();assert.equal(positionReads,0,'closed position picker makes no request');
+  await page.getByText('Start from a role or a saved search').click();
+  await page.getByLabel('Designation / role sourced for',{exact:true}).click();
+  const filtered=page.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/filter') && req.postDataJSON()?.filters?.resumeSourcedRole==='BMS Operator');
+  await page.getByRole('button',{name:/BMS Operator/}).click();
+  await filtered;
   await all.click();
   const dialog=page.getByRole('dialog',{name:'Send a message to 43 candidates'});
   await dialog.getByRole('combobox').selectOption('position-1');
@@ -48,7 +60,22 @@ test('Search retries loading, sends to all matches, and audits selected exports'
   await dialog.getByRole('button',{name:'Close',exact:true}).last().click();
   await page.getByRole('checkbox',{name:'Select all shown',exact:true}).check();
   await page.getByRole('button',{name:'Export to Excel',exact:true}).click();await page.getByText('Export stopped: the audit record could not be saved.').waitFor();assert.equal(downloads,0);
-  auditOk=true;const downloaded=page.waitForEvent('download');await page.getByRole('button',{name:'Export to Excel',exact:true}).click();const file=await downloaded;assert.match(file.suggestedFilename(),/^candidate-search-.*\.csv$/);assert.equal(downloads,1);assert.deepEqual(errors,[]);await page.close();
+  auditOk=true;const downloaded=page.waitForEvent('download');await page.getByRole('button',{name:'Export to Excel',exact:true}).click();const file=await downloaded;assert.match(file.suggestedFilename(),/^candidate-search-.*\.csv$/);assert.equal(downloads,1);await page.getByRole('button',{name:'Rank with AI'}).click();
+  const threshold=page.getByRole('combobox',{name:'Minimum match score'});
+  await threshold.selectOption('100');
+  assert.ok(await page.getByRole('button',{name:'Send job application to 0',exact:true}).isDisabled());
+  await threshold.selectOption('80');
+  assert.equal(await page.getByRole('button',{name:'Message all 43 matches'}).count(),0);
+  await page.getByRole('button',{name:'Send job application to 2',exact:true}).click();
+  const rankedDialog=page.getByRole('dialog',{name:'Send job application to 2 candidates'});
+  await rankedDialog.getByRole('combobox').selectOption('position-1');
+  await rankedDialog.getByRole('checkbox',{name:'WhatsApp',exact:true}).check();
+  const sending=page.waitForRequest(req=>req.method()==='POST'&&new URL(req.url()).pathname.endsWith('/outreach/campaigns'));
+  await rankedDialog.getByRole('button',{name:'Send to 2 candidates'}).click();
+  const rankedPayload=(await sending).postDataJSON();
+  assert.deepEqual(rankedPayload.applicationIds,['row-0','row-1']);
+  assert.equal(rankedPayload.jobApplication,true);assert.equal(rankedPayload.search,undefined);
+  assert.deepEqual(errors,[]);await page.close();
  }
  }finally{await browser?.close();await new Promise(done=>server.close(done));}
 });

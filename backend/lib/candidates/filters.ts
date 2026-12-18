@@ -100,6 +100,7 @@ export function allKeywordTerms(keywords: KeywordToken[]): string[] {
 }
 
 export interface SearchFilters {
+  resumeSourcedRole?: string;
   roles?: string[]; designations?: string[]; sources?: string[]; statuses?: RecordStatus[];
   contactedAfter?: string | null; contactedBefore?: string | null; appliedPositionId?: string | null;
   includeIncomplete?: boolean; salaryType?: "inhand" | "ctc";
@@ -115,6 +116,7 @@ export interface SearchFilters {
   expMin: number | null;
   expMax: number | null;
   notice: NoticeBucket[];
+  includeUnknownNotice: boolean;
   /** "Currently serving notice", alongside the notice periods. */
   servingNotice: boolean;
   salaryBasis: "current" | "expected";
@@ -166,12 +168,14 @@ export const EMPTY_FILTERS: SearchFilters = {
   expMin: null,
   expMax: null,
   notice: [],
+  includeUnknownNotice: true,
   servingNotice: false,
   salaryBasis: "expected",
   salaryUnit: "year",
   salaryMin: null,
   salaryMax: null,
   includeNoSalary: false,
+  resumeSourcedRole: "",
   role: "",
   company: "",
   designation: "",
@@ -281,6 +285,7 @@ export interface FilterChip {
 export function filterChips(f: SearchFilters): FilterChip[] {
   const chips: FilterChip[] = [];
   const add = (id: string, label: string, clear: Partial<SearchFilters>) => chips.push({ id, label, clear });
+  if (f.resumeSourcedRole?.trim()) add("resumeSourcedRole", `Resume sourced for: ${f.resumeSourcedRole.trim()}`, { resumeSourcedRole: "" });
   if (f.roles?.length) add("roles", `Roles: ${f.roles.join(' / ')}`, {roles:[]});
   if (f.designations?.length) add("designations", `Designations: ${f.designations.join(' / ')}`, {designations:[]});
   if (f.sources?.length) add("sources", `Sources: ${f.sources.join(' / ')}`, {sources:[]});
@@ -294,9 +299,9 @@ export function filterChips(f: SearchFilters): FilterChip[] {
   if (f.expMin !== null || f.expMax !== null) {
     add("experience", `${f.expBasis === "total" ? "Total" : "Relevant"} exp ${range(f.expMin, f.expMax, " yrs")}`, { expMin: null, expMax: null });
   }
-  if (f.notice.length || f.servingNotice) {
+  if (f.notice.length || f.servingNotice || f.includeUnknownNotice === false) {
     const parts = [...NOTICE_BUCKETS.filter((b) => f.notice.includes(b.id)).map((b) => b.label), ...(f.servingNotice ? ["Currently serving"] : [])];
-    add("notice", `Notice: ${parts.join(" / ")}`, { notice: [], servingNotice: false });
+    add("notice", parts.length ? `Notice: ${parts.join(" / ")}` : "Known notice period", { notice: [], servingNotice: false, includeUnknownNotice: true });
   }
   if (f.salaryMin !== null || f.salaryMax !== null) {
     const year = f.salaryUnit === "year";
@@ -339,12 +344,26 @@ const educationFiltered = (f: SearchFilters) =>
 /** Filters on columns that can be empty: only these can hide a record for being blank. */
 export function hasBlankableFilter(f: SearchFilters): boolean {
   return (
-    f.locations.length > 0 || f.expMin !== null || f.expMax !== null || f.notice.length > 0 || f.servingNotice ||
+    f.locations.length > 0 || f.expMin !== null || f.expMax !== null ||
     ((f.salaryMin !== null || f.salaryMax !== null) && !f.includeNoSalary) ||
     !!f.role.trim() || !!f.company.trim() || !!f.designation.trim() || !!f.industry.trim() ||
     f.sourcedMonths !== null || f.sourcedAfter !== null || f.sourcedBefore !== null ||
     educationFiltered(f) || !!f.institute.trim() || f.educationTypes.length > 0 || f.degreeYearFrom !== null || f.degreeYearTo !== null
   );
+}
+
+/**
+ * Starred keywords made soft for ranking against a JD (owner 2026-12-16): every starred chip joined into one, so a
+ * candidate with ANY of them is ranked, and the checklist scores the ones they lack. With one starred chip there is
+ * nothing to loosen. The plain keywords and every other filter stay as they are.
+ */
+export function relaxStarred(f: SearchFilters): SearchFilters {
+  const starred = f.keywords.filter((k) => k.required);
+  if (starred.length < 2) return f;
+  const seen = new Set<string>();
+  const terms = starred.flatMap(keywordTerms).filter((t) => !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
+  const [text, ...alts] = terms;
+  return { ...f, keywords: [{ text, required: true, alts }, ...f.keywords.filter((k) => !k.required)] };
 }
 
 export function hasActiveFilter(f: SearchFilters): boolean {
@@ -368,7 +387,6 @@ export function blankFields(r: CandidateRecord, f: SearchFilters): string[] {
   if (f.expMin !== null || f.expMax !== null) {
     if ((f.expBasis === "total" ? r.totalExpMonths : r.relevantExpMonths) === null) out.push("experience");
   }
-  if ((f.notice.length || f.servingNotice) && !f.notice.includes("15") && r.noticePeriodDays === null) out.push("notice period");
   const salary = salaryRupees(f);
   if (salary && (salary.column === "current_ctc" ? r.currentAnnualCtc : salary.column === "expected_ctc" ? r.expectedAnnualCtc : salary.column === "current_inhand" ? r.currentInhand : r.expectedInhand) === null) out.push("salary");
   if (f.role.trim() && r.role === null) out.push("role");
@@ -511,7 +529,7 @@ export interface FilterResponse {
   resumeFields: boolean;
 }
 
-export type OptionField = "source" | "keyword" | "location" | "role" | "company" | "designation" | "industry" | "institute";
+export type OptionField = "resumeSourcedRole" | "source" | "keyword" | "location" | "role" | "company" | "designation" | "industry" | "institute";
 
 /** GET /api/candidates/options: what the dropdown offers while HR types, from the organisation's own records. */
 export interface OptionItem {

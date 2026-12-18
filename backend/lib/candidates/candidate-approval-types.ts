@@ -25,7 +25,8 @@ export const DEFAULT_APPROVAL_FORM: ApprovalFormField[] = (Object.keys(APPROVAL_
 export const APPROVAL_MONEY_FIELDS = ['previousSalary', 'proposedSalary', 'previousCtc', 'proposedCtc', 'budgetMin', 'budgetMax', 'vendorFee',
   'joiningCtcMonthly', 'joiningGrossMonthly', 'billingAmount', ...Object.keys(CTC_BONUSES)];
 export const APPROVAL_PERCENT_FIELDS = ['percentageHike', 'consultantFees'];
-export type ApprovalDetails = Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey | keyof typeof CTC_BONUSES, string>>;
+export type ApprovalDetails = { hodNote?: string } & Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey | keyof typeof CTC_BONUSES, string>>;
+export type ApprovalTarget = 'raiser' | 'route' | 'hr' | 'tech';
 export type ApprovalDecision = 'approved' | 'rejected' | 'changes';
 export type SalaryResponse = 'agreed' | 'changes';
 export type DeliveryChannels = { email: boolean; whatsapp: boolean };
@@ -55,13 +56,15 @@ export interface ApprovalPosition {
   title: string;
   stage: string;
   stageName: string;
-  hod: string | null;
-  requiresResend: boolean;
+  raiser: string | null;
+  routing?: { choose: boolean; options: { id: string; name: string; role: string }[]; missingHod: boolean };
   packet: ApprovalPacket | null;
   responses: { id: string; message: string; reason: string | null; byName: string | null; at: string }[];
+  testReviews?: { id: string; reviewer_name: string; state: 'pending' | ApprovalDecision; review_reason: string | null;
+    revision?: { reviewerId: string; details: ApprovalDetails } }[];
   defaults: Partial<ApprovalDetails>;
   loi: { status: OfferStatus; reason: string | null } | null;
-  offerLetter: { offerId: string; fileName: string | null; emailState: 'pending' | 'sent' | 'unknown' | null; emailedAt: string | null } | null;
+  offerLetter: { generatedRevision?: string | null; uploadedRevision?: string | null; offerId: string; fileName: string | null; emailState: 'pending' | 'sent' | 'unknown' | null; emailedAt: string | null } | null;
 }
 
 export const salaryHike = (previous: string, proposed: string) => Number(previous) > 0 && Number(proposed) > 0

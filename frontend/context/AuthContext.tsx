@@ -57,6 +57,42 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 const membershipCache = new Map<string, { data: UserMembership; timestamp: number }>();
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
+/**
+ * Owner 2026-12-16 ("server failed to respond", log-outs): when the database is busy the membership read can time out,
+ * and the app used to send the user to /login?error=auth_failed. The last membership that loaded on this device is
+ * kept (per user, at most LAST_GOOD_MAX_AGE old) and used when a fresh read fails, with a quiet retry afterwards.
+ * Access is still checked on the server for every request; this only keeps the screens open. Cleared on sign-out.
+ */
+const LAST_GOOD_PREFIX = 'saas_membership_last_good:';
+const LAST_GOOD_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+const MEMBERSHIP_TIMEOUT_MS = 12_000;
+const MEMBERSHIP_ATTEMPTS = 2;
+const BACKGROUND_RETRY_MS = 30_000;
+
+function readLastGood(userId: string): UserMembership | null {
+    try {
+        const raw = typeof window !== 'undefined' ? window.localStorage.getItem(LAST_GOOD_PREFIX + userId) : null;
+        if (!raw) return null;
+        const saved = JSON.parse(raw) as { data: UserMembership; at: number };
+        return saved?.data && Date.now() - saved.at < LAST_GOOD_MAX_AGE && !saved.data.error ? saved.data : null;
+    } catch {
+        return null;
+    }
+}
+
+function saveLastGood(userId: string, data: UserMembership) {
+    try {
+        if (typeof window !== 'undefined') window.localStorage.setItem(LAST_GOOD_PREFIX + userId, JSON.stringify({ data, at: Date.now() }));
+    } catch { /* storage full or blocked: nothing to keep */ }
+}
+
+function clearLastGood() {
+    try {
+        if (typeof window === 'undefined') return;
+        for (const key of Object.keys(window.localStorage)) if (key.startsWith(LAST_GOOD_PREFIX)) window.localStorage.removeItem(key);
+    } catch { /* nothing to clear */ }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [session, setSession] = useState<Session | null>(null);
@@ -64,6 +100,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [membership, setMembership] = useState<UserMembership | null>(null);
     const [isMembershipLoading, setIsMembershipLoading] = useState(false);
     const fetchingRef = useRef(false); // Prevent duplicate fetches
+    const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const fetchMembershipRef = useRef<((userId: string) => Promise<void>) | null>(null);
 
     // Memoize supabase client to prevent recreation
     const supabase = useMemo(() => createClient(), []);
@@ -84,13 +122,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setIsMembershipLoading(true);
 
         try {
-            // Parallelize membership and profile fetches with a hard 15-second timeout
+            // Parallelize membership and profile fetches with a hard timeout per attempt
             // to prevent the "Verifying access..." hang if Supabase is slow or unresponsive.
-            const timeoutPromise = new Promise((_, reject) =>
-                setTimeout(() => reject(new Error('Membership fetch timeout')), 15000)
-            );
-
-            const fetchPromise = Promise.all([
+            const readOnce = () => Promise.all([
                 supabase
                     .from('organization_memberships')
                     .select(`
@@ -124,8 +158,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     .maybeSingle()
                     .then(res => { if (res.error) throw res.error; return res.data; })
             ]);
+            const withTimeout = <T,>(work: Promise<T>) => {
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Membership fetch timeout')), MEMBERSHIP_TIMEOUT_MS); });
+                return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+            };
+            // Owner 2026-12-16: one slow answer is tried again before anything else happens.
+            let result: Awaited<ReturnType<typeof readOnce>> | undefined;
+            for (let attempt = 1; ; attempt += 1) {
+                try {
+                    result = await withTimeout(readOnce());
+                    break;
+                } catch (error) {
+                    if (attempt >= MEMBERSHIP_ATTEMPTS) throw error;
+                    await new Promise(resolve => setTimeout(resolve, 1500));
+                }
+            }
 
-            const [orgData, propData, profileData] = await Promise.race([fetchPromise, timeoutPromise]) as any;
+            const [orgData, propData, profileData] = result as any;
 
             // Sort orgs to pick the "best" one for the primary context (aligned with useAppSession & login priority)
             const priority: Record<string, number> = { 'org_super_admin': 0, 'ops_super_admin': 1, 'org_admin': 2, 'tech': 2, 'it': 2, 'design': 2, 'legal': 2, 'owner': 3, 'accounts': 4 };
@@ -180,6 +230,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
             // Cache the result
             membershipCache.set(userId, { data: membershipData, timestamp: Date.now() });
+            saveLastGood(userId, membershipData);
             setMembership(membershipData);
 
             // Self-heal: ensure user.user_metadata has organization_id and role
@@ -195,6 +246,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
         } catch (err) {
             console.error('Membership fetch error:', err);
+            // Owner 2026-12-16: a busy database must not sign the user out. Use the last membership that loaded on this
+            // device (memory first, then this browser) and quietly try again; the error flag only when there is none.
+            const lastGood = membershipCache.get(userId)?.data ?? readLastGood(userId);
+            if (lastGood) {
+                setMembership(lastGood);
+                if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+                retryTimerRef.current = setTimeout(() => {
+                    retryTimerRef.current = null;
+                    membershipCache.delete(userId);
+                    void fetchMembershipRef.current?.(userId);
+                }, BACKGROUND_RETRY_MS);
+                return;
+            }
             // On error, set membership with error flag so consumers know it failed
             setMembership({
                 org_id: null,
@@ -215,6 +279,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             setIsMembershipLoading(false);
         }
     }, [supabase]);
+    fetchMembershipRef.current = fetchMembership;
 
     const refreshMembership = useCallback(async () => {
         if (user?.id) {
@@ -250,6 +315,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             } else if (event === 'SIGNED_OUT') {
                 setMembership(null);
                 if (user?.id) membershipCache.delete(user.id);
+                clearLastGood();
+                if (retryTimerRef.current) { clearTimeout(retryTimerRef.current); retryTimerRef.current = null; }
             }
 
             setIsLoading(false);
@@ -388,6 +455,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const signOut = useCallback(async () => {
         try{for(const key of Object.keys(sessionStorage)) if(key.startsWith("recruitment-draft:")) sessionStorage.removeItem(key);}catch{}
         if (user?.id) membershipCache.delete(user.id);
+        clearLastGood();
+        if (retryTimerRef.current) { clearTimeout(retryTimerRef.current); retryTimerRef.current = null; }
         
         // 🚀 Optimistic Update: Clear local state immediately for instant UI response
         setMembership(null);

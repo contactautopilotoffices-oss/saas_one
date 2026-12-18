@@ -5,6 +5,7 @@ import { User, Truck, Building2, ArrowRight, ArrowLeft, LogIn, LogOut, Check, Sc
 import { motion } from 'framer-motion';
 import CameraCapture from './CameraCapture';
 import HostAutoComplete from './HostAutoComplete';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 // VMS Face (testing) — copy of vms/VMSKiosk.tsx for the Tech Team. Writes to /api/vms-face, never /api/vms.
 
@@ -768,7 +769,7 @@ const VMSFaceCheckInContent: React.FC<VMSFaceCheckInProps> = ({ propertyId, prop
                             {formData.photo_url ? (
                                 <div className="flex flex-col items-center">
                                     <img
-                                        src={formData.photo_url}
+                                        src={maskStorageUrl(formData.photo_url)}
                                         alt="Visitor"
                                         className="w-24 h-32 sm:w-32 sm:h-40 object-cover rounded-xl border-2 border-emerald-500 mb-2"
                                     />

@@ -29,7 +29,7 @@ export interface VoiceSummary { state: 'pending' | 'done' | 'skipped'; reason: s
 export interface ExternalContact { name: string; phone?: string | null; email?: string | null }
 
 export interface MeetingDetail {
-    id: string; title: string; meetingDate: string; status: MeetingStatus; error: string | null; confidential: boolean;
+    id: string; title: string; agenda: string | null; meetingDate: string; status: MeetingStatus; error: string | null; confidential: boolean;
     durationSeconds: number | null; mine: boolean; createdAt: string;
     attendees: Array<{ id: string; name: string }>; extraNames: string[];
     transcript: TranscriptLine[];
@@ -59,6 +59,8 @@ export interface MeetingTask {
     sentAs: string | null;
     /** LiveVoice ID: who asked for it, when voices were recognised */
     askedByUserId?: string | null; askedByName?: string | null;
+    /** A same-title task is already open for at least one selected owner; check before sending. */
+    possibleDuplicate?: boolean;
 }
 
 /** Owner 2026-10-29: who the tasks are sent from */
@@ -93,8 +95,9 @@ export async function call<T = Record<string, unknown>>(url: string, body?: Reco
 
 /** Owner 2026-10-29: which dashboard the Meeting Assistant is in — each has its own meetings */
 export type MeetingSpace = 'tech' | 'hr' | 'admin' | 'procurement' | 'design' | 'operations' | 'legal';
-export const meetingsUrl = (space: MeetingSpace) => `/api/task-manager/meetings?space=${space}`;
+export const meetingsUrl = (space: MeetingSpace, cursor?: string | null) => `/api/task-manager/meetings?space=${space}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
 export const meetingUrl = (id: string, space: MeetingSpace) => `/api/task-manager/meetings/${encodeURIComponent(id)}?space=${space}`;
+export const meetingsAskUrl = (space: MeetingSpace) => `/api/task-manager/meetings/ask?space=${space}`;
 
 export function clock(seconds: number | null | undefined): string {
     const s = Math.max(0, Math.floor(seconds ?? 0));
@@ -121,6 +124,38 @@ export function niceDateTime(iso: string | null | undefined): string {
     if (!iso) return '';
     const d = new Date(iso);
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+}
+
+/** Owner 2026-12-15: "4:30 pm" in the viewer's own time (the time a meeting was held, on the list) */
+export function niceTime(iso: string | null | undefined): string {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+}
+
+/** Owner 2026-12-15: a length in words, "18 min" or "1 h 5 min", so it is not read as a clock time */
+export function lengthWords(seconds: number | null | undefined): string {
+    const mins = Math.max(1, Math.round((seconds ?? 0) / 60));
+    return mins >= 60 ? `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}` : `${mins} min`;
+}
+
+/**
+ * Owner 2026-12-15: when a meeting started. Recorded meetings start when the recording is made (`createdAt`); online
+ * meetings at their planned time when they have one, else when they were made (a "start now" call).
+ */
+export function meetingStart(m: Pick<MeetingListItem, 'kind' | 'scheduledFor' | 'createdAt'>): string {
+    return m.kind === 'online' && m.scheduledFor ? m.scheduledFor : m.createdAt;
+}
+
+/** Owner 2026-12-15: the heading of a day on the meetings timeline, e.g. "Today · Tue, 15 Dec" or "Tue, 8 Dec" */
+export function meetingDayLabel(date: string): string {
+    const d = new Date(`${date}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return date;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const name = d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) });
+    const diff = Math.round((today.getTime() - d.getTime()) / 86_400_000);
+    return diff === 0 ? `Today · ${name}` : diff === 1 ? `Yesterday · ${name}` : diff === -1 ? `Tomorrow · ${name}` : name;
 }
 
 /**

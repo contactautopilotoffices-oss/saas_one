@@ -1,6 +1,5 @@
 'use client';
 
-import type { RemarkBullet } from '@/backend/lib/candidates/remark-format';
 import React, { useEffect, useRef, useState } from 'react';
 import { Ban, MessageSquareText, ShieldOff } from 'lucide-react';
 import type { CandidateAction } from '@/backend/lib/candidates/actions';
@@ -257,35 +256,17 @@ const labelOf = (a: CandidateAction) => (a.action === 'remark' && typeof a.meta.
 
 export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: string; record: CandidateRecord; nonce: number; onAdd: () => void }) {
     const [state, setState] = useState<{ id: string; remarks: CandidateAction[] } | null>(null);
-    const [formatted, setFormatted] = useState<Record<string, RemarkBullet[]>>({});
-    /** The remarks the automatic formatting has finished with, well or not; the rest still show "Formatting…". */
-    const [settled, setSettled] = useState<Record<string, true>>({});
     const path = `/api/candidates/${encodeURIComponent(record.id)}/actions`;
     useEffect(() => {
         const ctrl = new AbortController();
         void api<{ actions: CandidateAction[] }>(`${path}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
             if (!ctrl.signal.aborted && res.ok) setState({ id: path, remarks: res.data.actions.filter(a =>
-                !a.meta.source && (a.action === 'status_change' && a.byName && a.remark ||
-                    a.action === 'remark' && ((!a.toValue && !a.meta.kind && a.remark) || a.meta.kind === 'feedback' || a.meta.kind === 'scorecard')),
+                !!a.remark?.trim() && !a.meta.source && ((a.action === 'status_change' || a.action === 'stage_change') && !!a.byName ||
+                    a.action === 'remark' && ((!a.toValue && !a.meta.kind) || ['scorecard','feedback','screening_review'].includes(String(a.meta.kind)))),
             ) });
         });
         return () => ctrl.abort();
     }, [orgId, path, nonce]);
-
-    // Owner 2026-11-30: every plain remark shown here is formatted by itself, with no "Format with AI" button to press.
-    // The original text stays on screen while the AI works and stays for good if the formatting is unavailable.
-    useEffect(()=>{
-      if(state?.id!==path)return;
-      const ctrl=new AbortController();
-      const notes=state.remarks.slice(0,4).filter(n=>n.action==='remark'&&n.remark&&!n.toValue&&!n.meta.kind&&!(Array.isArray(n.meta.bullets)&&n.meta.bullets.length));
-      void Promise.allSettled(notes.map(async note=>{
-        const r=await api<{bullets:RemarkBullet[]}>(path,{json:{orgId,formatRemarkId:note.id},signal:ctrl.signal});
-        if(ctrl.signal.aborted)return;
-        if(r.ok&&r.data.bullets.length)setFormatted(all=>({...all,[note.id]:r.data.bullets}));
-        setSettled(all=>({...all,[note.id]:true}));
-      }));
-      return()=>ctrl.abort();
-    },[state,path,orgId]);
 
     const remarks = state?.id === path ? state.remarks : [];
     return (
@@ -298,23 +279,10 @@ export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: strin
             {remarks.length > 0 && (
                 <div className="mt-2 space-y-2">
                     {remarks.slice(0, 4).map(note => {
-                        const stored = Array.isArray(note.meta.bullets) ? note.meta.bullets as RemarkBullet[] : [];
-                        const bullets = formatted[note.id] ?? stored;
-                        const feedback = note.meta.kind === 'feedback' || note.meta.kind === 'scorecard';
-                        const round = typeof note.meta.round === 'string' ? note.meta.round : null;
-                        const rating = typeof note.meta.rating === 'number' ? `${note.meta.rating}/5` : null;
-                        const recommendation = typeof note.meta.recommendation === 'string' ? note.meta.recommendation.replace(/_/g, ' ') : null;
+                        const stage = note.action === 'stage_change' ? note.toValue : note.meta.stage ?? note.meta.round;
                         return <div key={note.id} className="rounded-lg bg-surface-elevated px-3 py-2">
-                            <p className="mb-1 text-xs text-text-secondary">{[note.byName, formatDate(note.at)].filter(Boolean).join(' · ')}</p>
-                            {feedback && <p className="mb-1 break-words text-xs font-semibold text-text-primary">
-                                {round ? [note.meta.kind === 'scorecard' ? 'Scorecard' : 'Feedback', round, rating, recommendation].filter(Boolean).join(' · ') : note.toValue || 'Interview feedback'}
-                            </p>}
-                            {bullets.length ? <ul className="list-disc space-y-1 pl-4 text-[13px] text-text-primary">
-                                {bullets.map((bullet, i) => <li key={i} className="break-words"><strong>{bullet.label}:</strong> {bullet.value}</li>)}
-                            </ul> : <>
-                                <p className="whitespace-pre-wrap break-words text-[13px] text-text-primary">{note.remark}</p>
-                                {note.action === 'remark' && !feedback && !settled[note.id] && <p className="mt-1 text-xs font-semibold text-accent" aria-live="polite">Formatting…</p>}
-                            </>}
+                            <p className="mb-1 text-xs text-text-secondary">{[note.byName, typeof stage === 'string' && stage.replace(/_/g, ' '), formatDate(note.at)].filter(Boolean).join(' · ')}</p>
+                            <p className="whitespace-pre-wrap break-words text-[13px] text-text-primary">{note.remark}</p>
                         </div>;
                     })}
                 </div>
@@ -331,7 +299,7 @@ export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: strin
 export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, position = null, onAdded }: {
     orgId: string; record: CandidateRecord; nonce?: number; focusNonce?: number; onAdded?: () => void;
     /** Opened from the pipeline (owner 2026-11-17): this position's entries first, "Everything" shows the rest. */
-    position?: { id: string; title: string } | null;
+    position?: { id: string; title: string; stage?: string } | null;
 }) {
     const { notify, reportError } = useUi();
     const [state, setState] = useState<{ id: string; actions: CandidateAction[] } | null>(null);
@@ -354,7 +322,7 @@ export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, pos
     }, [key]);
     const every = state?.id === record.id ? state.actions : null;
     const onlyPosition = !!position && scope === 'position';
-    const actions = every && position && onlyPosition ? every.filter(a => a.positionId === position.id) : every;
+    const actions = every && position && onlyPosition ? every.filter(a => a.positionId === position.id || (!a.positionId && a.meta.kind === 'delivery')) : every;
 
     const add = async () => {
         const remark = text.trim();
@@ -387,7 +355,7 @@ export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, pos
             )}
             <div className={`${WELL} mt-2 flex items-end gap-x-2 gap-y-2 px-3 py-2.5`}>
                 <label htmlFor="cand-add-remark" className="sr-only">Add a remark</label>
-                <textarea ref={box} id="cand-add-remark" rows={1} maxLength={REMARK_MAX} value={text} onChange={e => setText(e.target.value)} placeholder="Add a remark"
+                <textarea ref={box} id="cand-add-remark" rows={1} maxLength={REMARK_MAX} value={text} onChange={e => setText(e.target.value)} placeholder={position?.stage && onlyPosition ? 'Comment on ' + position.stage : 'Add a remark'}
                     onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void add(); }}
                     className="h-9 min-h-9 min-w-0 flex-1 resize-y rounded-lg border border-border bg-surface px-2.5 py-1.5 text-sm text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20" />
                 <button type="button" onClick={() => void add()} disabled={busy || !text.trim()} className={`${BTN_GHOST} text-primary-dark`}>{busy ? <Spinner className="h-4 w-4" /> : <MessageSquareText className="h-4 w-4" />}Add</button>
@@ -399,8 +367,8 @@ export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, pos
             ) : (
                 <Timeline className="mt-3">
                     {actions.map(a => (
-                        <TimelineItem key={a.id} tone={ACTION_TONE[a.action] ?? 'neutral'} title={labelOf(a)} when={`${formatDateTime(a.at)}${a.byName ? ` · ${a.byName}` : ''}`} quote={a.remark}>
-                            {describe(a) !== labelOf(a) && <p className="text-text-primary">{describe(a)}</p>}
+                        <TimelineItem key={a.id} tone={ACTION_TONE[a.action] ?? 'neutral'} title={a.meta.kind==='delivery'?a.toValue||'Delivery':labelOf(a)} when={`${formatDateTime(a.at)}${a.byName ? ` · ${a.byName}` : ''}`} quote={a.remark}>
+                            {a.meta.kind!=='delivery' && describe(a) !== labelOf(a) && <p className="text-text-primary">{describe(a)}</p>}
                         </TimelineItem>
                     ))}
                 </Timeline>

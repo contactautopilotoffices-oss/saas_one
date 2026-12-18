@@ -244,3 +244,30 @@ export async function detectDuplicateExpense(
 
     return { isDuplicate: false };
 }
+
+/**
+ * A bill file may back only one live expense. Returns the block message when one of these uploads is already
+ * attached to an expense that is not rejected or withdrawn, else null. Used when saving an expense and when a
+ * bill is added later to a bill-pending expense.
+ */
+export async function findReusedReceipt(documents: unknown): Promise<string | null> {
+    if (!Array.isArray(documents) || documents.length === 0) return null;
+    const uploadIds = documents.map((d: { upload_id?: string } | null) => d?.upload_id).filter(Boolean) as string[];
+    if (uploadIds.length === 0) return null;
+    const { data: existingDoc } = await supabaseAdmin
+        .from('petty_cash_documents')
+        .select('id, upload_id, request_id, file_name, expense_id, request:petty_cash_requests(request_no)')
+        .in('upload_id', uploadIds)
+        .not('expense_id', 'is', null)
+        .limit(1)
+        .maybeSingle();
+    if (!existingDoc?.expense_id) return null;
+    const { data: docExpense } = await supabaseAdmin
+        .from('petty_cash_expenses')
+        .select('review_status')
+        .eq('id', existingDoc.expense_id)
+        .maybeSingle();
+    if (!docExpense || ['rejected', 'withdrawn'].includes(docExpense.review_status)) return null;
+    const reqNo = (existingDoc.request as { request_no?: string } | null)?.request_no || 'another request';
+    return `Duplicate receipt file: '${existingDoc.file_name}' was already claimed for an expense in ${reqNo}. Reusing bills/receipts is blocked.`;
+}

@@ -23,9 +23,66 @@
       finally { button.disabled = false; }
     });
   }
+  // Welcome → Offer → Documents, after the owner's HRMS walkthrough. The Documents step is the checklist as before.
+  const STEPS = [["welcome","Welcome"],["offer","Offer"],["documents","Documents"]];
+  let step = "welcome";
+  function steps(items, welcome, offer) {
+    const nav = document.createElement("nav");
+    nav.className = "rf-card rf-steps"; nav.setAttribute("aria-label","Onboarding steps");
+    const list = document.createElement("ol");
+    STEPS.forEach(([key,label],index) => {
+      const li = document.createElement("li"), button = document.createElement("button");
+      button.type = "button"; button.className = "rf-step";
+      if (key === step) button.setAttribute("aria-current","step");
+      const dot = element("span",String(index + 1)); dot.className = "rf-step-dot"; dot.setAttribute("aria-hidden","true");
+      button.append(dot,element("span",label));
+      button.addEventListener("click",() => { step = key; render(); });
+      li.append(button); list.append(li);
+    });
+    nav.append(list);
+    const done = items.filter(i => i.status === "received" || i.status === "verified").length;
+    const panel = element("section",""); panel.className = "rf-card";
+    if (step === "welcome") {
+      panel.append(element("h2","Welcome onboard!"));
+      for (const line of (welcome || "For a smooth onboarding, please confirm your joining date and upload the documents HR has asked for. For any questions, reach out to HR.").split(/\n+/)) {
+        if (line.trim()) panel.append(element("p",line.trim()));
+      }
+      panel.append(element("p",done + " of " + items.length + " documents uploaded."));
+      const next = element("button","Continue"); next.className = "rf-primary";
+      next.addEventListener("click",() => { step = "offer"; render(); });
+      panel.append(next);
+    } else if (step === "offer") {
+      panel.append(element("h2","Your offer letter"));
+      if (offer) {
+        const download = element("button","Download offer letter"); download.className = "rf-secondary";
+        run(download,async () => {
+          const file = URL.createObjectURL(await (await fetch(location.pathname + "?offer=1",{method:"POST",headers:{Authorization:"Bearer " + token},cache:"no-store",credentials:"omit",referrerPolicy:"no-referrer"}).then(r => { if (!r.ok) throw new Error("Your offer letter is not available here. Ask HR for a copy."); return r; })).blob());
+          const a = document.createElement("a"); a.href = file; a.download = "offer-letter.pdf"; a.click();
+          setTimeout(() => URL.revokeObjectURL(file), 30_000);
+        });
+        panel.append(element("p","This is the offer letter HR sent you."),download);
+      } else panel.append(element("p","Your offer letter was shared with you by email. Ask HR if you need another copy."));
+      const next = element("button","Continue to documents"); next.className = "rf-primary";
+      next.addEventListener("click",() => { step = "documents"; render(); });
+      panel.append(next);
+    }
+    return {nav,panel};
+  }
+  let last = null;
+  function render() {
+    if (!last) return;
+    const {items,joining,welcome,offer} = last;
+    const {nav,panel} = steps(items,welcome,offer);
+    root.replaceChildren(nav);
+    if (step !== "documents") { root.append(panel); return; }
+    renderDocuments(items,joining);
+  }
   async function load(message) {
-    const {items,joining} = await (await request("POST")).json();
-    root.replaceChildren();
+    last = await (await request("POST")).json();
+    render();
+    status.textContent = message || "";
+  }
+  function renderDocuments(items,joining) {
     if (joining && joining.date) {
       const section=element("section",""); section.className="rf-card";
       section.append(element("h2","Your joining date"),element("p",joining.date));
@@ -92,7 +149,6 @@
       }
       root.append(section);
     }
-    status.textContent = message || "";
   }
   load().catch(error => { status.textContent = error.message; });
 })();

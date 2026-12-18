@@ -519,8 +519,9 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
 
             {/* Main Content */}
             <main
+                data-shell-content
                 id="main-scroll-container"
-                className={`flex-1 flex flex-col bg-background relative min-w-0 overflow-x-hidden overflow-y-auto h-screen transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}
+                className={`flex-1 flex flex-col bg-background relative min-w-0 overflow-x-hidden overflow-y-auto h-screen ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}
             >
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
@@ -531,11 +532,13 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
                         /* Property Selector Dropdown */
                         <div className="relative">
                             <button
+                                type="button"
+                                aria-expanded={assignedProperties.length > 1 ? showPropDropdown : undefined}
                                 onClick={() => setShowPropDropdown(v => !v)}
                                 className="flex items-center gap-2 px-3.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-black text-slate-800 hover:bg-slate-50 transition-all shadow-xs"
                             >
                                 <Building2 className="w-4 h-4 text-primary" />
-                                <span className="max-w-[160px] truncate">
+                                <span className="min-w-0 flex-1 truncate text-left lg:max-w-[160px]">
                                     {assignedProperties.find(p => p.id === propertyId)?.name || property?.name || 'Select Property'}
                                 </span>
                                 {assignedProperties.length > 1 && (

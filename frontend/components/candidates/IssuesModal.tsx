@@ -32,6 +32,7 @@ function formatValue(field: AiFixField, value: string | number | null): string {
         if (field === 'totalExpMonths' || field === 'relevantExpMonths') return formatMonths(value);
         if (field === 'noticePeriodDays') return formatNotice(value);
         if (field === 'currentInhand' || field === 'expectedInhand') return `${formatInrFull(value)}/mo`;
+        if (field === 'currentAnnualCtc' || field === 'expectedAnnualCtc') return `${formatInrFull(value)}/yr`;
     }
     return String(value);
 }

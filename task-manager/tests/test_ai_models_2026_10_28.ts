@@ -126,7 +126,9 @@ async function run() {
     // 2026-11-24: candidate_assignment_score (scoring a candidate's assignment) makes the newest list this one
     // 2026-11-30: ECHO's two jobs (candidate_assistant_route, candidate_assistant_answer) make the newest list this one
     // 2026-12-01: abm_assist (ABM tracker writing help) makes the newest list this one
-    const sqlJobs = read('supabase/migrations/20261207000003_hr_forms.sql').split('check (job in (')[1];
+    // 2026-12-09: hr_form_report (HR Forms AI reports) makes the newest list this one
+    // 2026-12-11: meeting_extract + meeting_ask make the newest list this one
+    const sqlJobs = read('supabase/migrations/20261211000003_ai_models_meeting_ask.sql').split('check (job in (')[1];
     check('every job in the catalog is allowed by the newest job list (which replaces the earlier ones)', C.AI_JOBS.every(j => sqlJobs.includes(`'${j.key}'`)));
     const earlier = [...read('supabase/migrations/20261114000001_unified_brain_ai_model_job.sql').matchAll(/'([a-z_]+)'/g)].map(m => m[1]).filter(j => /^(wa_|voice_|import_|superuser_|learning_|duplicate_|candidate_|brain_)/.test(j));
     check('and every job that could be saved before can still be saved', earlier.length >= 16 && earlier.every(j => sqlJobs.includes(`'${j}'`)), earlier.filter(j => !sqlJobs.includes(`'${j}'`)));
@@ -241,6 +243,7 @@ async function run() {
     check('one model saves', saved.length === before + 1 && saved.at(-1).job === 'admin_chatbot' && JSON.stringify(saved.at(-1).models) === JSON.stringify(['groq:openai/gpt-oss-20b']));
     const overview = await S.aiModelsOverview({ GROQ_API_KEY: 'k' });
     check('the screen is told which jobs take one model', overview.jobs.find(j => j.key === 'admin_chatbot')!.single === true && overview.jobs.find(j => j.key === 'ticket_classify')!.single === false && overview.jobs.find(j => j.key === 'hr_answer')!.single === false && overview.jobs.find(j => j.key === 'wa_reply')!.single === false);
+    check('Ask Meetings has its own single Anthropic model choice', C.jobInfo('meeting_ask')?.providers.join(',') === 'anthropic' && overview.jobs.find(j => j.key === 'meeting_ask')?.single === true);
     const I = await import('../ai/aiInventory');
     check('every row of the inventory can either be changed (a job) or says why not', I.AI_INVENTORY.every(r => !!r.job || !!r.why), I.AI_INVENTORY.filter(r => !r.job && !r.why).map(r => r.feature));
     check('every job named in the inventory exists', I.AI_INVENTORY.every(r => !r.job || !!C.jobInfo(r.job)));
@@ -249,6 +252,7 @@ async function run() {
     console.log('\n11. Each call site reads its choice and keeps today\'s model as the fallback');
     const SITES: Array<[string, RegExp]> = [
         ['backend/lib/hr-forms/overview.ts', /jobCaller\('hr_form_overview'\)/],
+        ['backend/lib/hr-forms/report.ts', /jobCaller\('hr_form_report'\)/],
         ['backend/lib/ticketing/aiClassifier.ts', /chainFor\('ticket_classify'\)/],
         ['backend/lib/ticketing/categoryConfig.ts', /chainFor\('ticket_category_suggest'\)[\s\S]*withModelFallback\(chain, async model => \{\s+const res = await llm\.complete\(\{ model,/],
         ['backend/lib/ticketing/ticketPhoto.ts', /chainFor\('ticket_photo'\)[\s\S]*withModelFallback\(chain, async m => checkPhotoVerdict\(extractJson\(await \(o\.deps\?\.read \?\? readWithModel\)\(m,/],
@@ -276,6 +280,7 @@ async function run() {
         ['backend/lib/whatsapp/assistant/runtime.ts', /modelFor\('assistant_interpret', ''\)/],
         // 2026-11-16: the Recruitment Calls tab reads its two chains (the candidates' chain caller for the LLM, chainFor for speech)
         ['backend/lib/callInsights/analyse.ts', /jobCaller\("call_analyse"\)/],
+        ['task-manager/meetings/MeetingAsk.ts', /(?=[\s\S]*runWithModel\('meeting_ask', DEFAULT_MODEL, run\))(?=[\s\S]*completeWithModel\)\(\{\s+model,)/],
     ['backend/lib/candidates/ingestion-ai.ts', /jobCaller\('candidate_fix'\)/],
     ['backend/lib/candidates/email-work.ts', /jobCaller\('candidate_mail_triage'\)/],
     ['backend/lib/candidates/email-work.ts', /jobCaller\('candidate_mail_profile'\)/],

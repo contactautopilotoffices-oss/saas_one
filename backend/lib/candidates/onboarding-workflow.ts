@@ -81,6 +81,9 @@ const config = z.object({
     z.object({ it: z.array(field.min(1)).max(80), admin: z.array(field.min(1)).max(80) }),
   ),
   siteHeads: z.record(z.uuid(), z.uuid()),
+  welcomeMessage: z.string().trim().max(4000),
+  activationSubject: z.string().trim().max(200),
+  activationEmail: z.string().trim().max(8000),
 }).partial().strict();
 const revision = z.number().int().nonnegative();
 export const configureInput = z.discriminatedUnion('kind', [
@@ -109,6 +112,26 @@ export const workflowInput = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('config'), setting: configureInput }),
   z.object({ kind: z.literal('link'), id: z.uuid(), candidate: z.uuid(), reason: field.min(1) }),
+  // The onboarding board (Onboarding Task step): documents and assets HR ticks for one candidate, then Finalize.
+  z.object({
+    kind: z.literal('setup'),
+    id: z.uuid(),
+    revision,
+    input: z.object({
+      remove: z.array(z.uuid()).max(40).optional(),
+      restore: z.array(z.uuid()).max(40).optional(),
+      add: z.array(z.object({
+        code: z.enum(['custom', 'photo', 'identity', 'pan', 'education', 'relieving', 'slips', 'bank', 'pf', 'medical']),
+        label: z.string().trim().max(120).optional(),
+        required: z.boolean().optional(),
+      }).strict()).max(20).optional(),
+      waive: z.object({ itemId: z.uuid(), reason: field.min(1) }).strict().optional(),
+      assets: z.array(z.string().trim().min(1).max(120)).max(40).optional(),
+      finalize: z.boolean().optional(),
+    }).strict(),
+  }),
+  z.object({ kind: z.literal('remind'), id: z.uuid(), item: z.uuid().optional() }),
+  z.object({ kind: z.literal('activation'), id: z.uuid() }),
   z.object({
     kind: z.literal('command'),
     id: z.uuid(),

@@ -19,6 +19,7 @@ export async function formsFixture(importModel?: JsonCaller) {
   `);
   await db.exec(await readFile('supabase/migrations/20261207000003_hr_forms.sql', 'utf8'));
   await db.exec(await readFile('supabase/migrations/20261207000006_hr_form_messages.sql', 'utf8'));
+  await db.exec(await readFile('supabase/migrations/20261209000002_hr_forms_settings_reports_sheets.sql', 'utf8'));
   await db.query('insert into organizations values ($1),($2)', [org, otherOrg]);
   await db.query('insert into auth.users values ($1),($2)', [hr, tenant]);
   await db.query('insert into users(id) select id from auth.users');
@@ -26,9 +27,18 @@ export async function formsFixture(importModel?: JsonCaller) {
   const admin = pgliteSupabase(db);
   let user: string | null = hr;
   let modelFailure = false;
+  let reportReply: ((req: Parameters<JsonCaller>[0]) => string) | null = null;
   const model: JsonCaller = async req => {
     if (modelFailure) throw Error('Test provider offline');
     if (req.label === 'HR form question import' && importModel) return importModel(req);
+    if (req.label.startsWith('HR form report')) {
+      if (reportReply) return { model: 'test', text: reportReply(req) };
+      const input = JSON.parse(req.user);
+      if (req.label === 'HR form report') return { model: 'test', text: JSON.stringify({ title: 'Report: ' + (input.request || 'general'),
+        sections: [{ title: 'Summary', body: input.data.responses + ' responses.' }, { title: 'Themes', body: 'Scheduling.' }] }) };
+      const id = input.target_section_id ?? input.report[0].id;
+      return { model: 'test', text: JSON.stringify({ reply: 'Updated one part.', edits: [{ op: 'replace', id, after: '', title: 'Summary', body: 'Shorter: ' + input.request }] }) };
+    }
     const { comments, responses } = JSON.parse(req.user);
     return { model: 'test', text: JSON.stringify({ summary: 'Overview of ' + responses + ' responses.',
       themes: comments.length ? [{ title: 'Scheduling', sources: [1] }] : [] }) };
@@ -60,5 +70,5 @@ export async function formsFixture(importModel?: JsonCaller) {
     }));
   }
   return { db, org, otherOrg, hr, tenant, dispatch, request, setUser: (v: string | null) => { user = v; },
-    failModel: (v: boolean) => { modelFailure = v; } };
+    failModel: (v: boolean) => { modelFailure = v; }, replyToReports: (v: typeof reportReply) => { reportReply = v; } };
 }

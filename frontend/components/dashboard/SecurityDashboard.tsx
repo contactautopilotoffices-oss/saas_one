@@ -48,7 +48,7 @@ interface Property {
 }
 
 const SecurityDashboard = () => {
-    const { dashboardContent, dashboardPropertyId, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, dashboardPropertyId, navigateDashboard } = useDashboardContent();
     const { user, signOut, membership } = useAuth();
     const params = useParams();
     const router = useRouter();
@@ -309,15 +309,15 @@ const SecurityDashboard = () => {
                 ]}
                 items={[
                     tab('overview', 'Dashboard', 'home', LayoutDashboard),
-                    tab('requests', 'Requests', 'work', Ticket),
+                    { ...tab('requests', 'Requests', 'work', Ticket), countKey: 'tickets:mine' },
                     tab('checkinout', 'Check In / Out', 'ops', LogIn),
                     tab('visitors', 'Visitor Registry', 'ops', UsersRound),
                     tab('checklist', 'Checklists', 'ops', ClipboardCheck),
                     tab('meeting_rooms', 'Meeting Rooms', 'ops', CalendarDays),
                     tab('diesel', 'Diesel Logger', 'util', Fuel),
-                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }: { rail: boolean; onNavigate: () => void; count: number }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
                     { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
-                    tab('grievance', 'My Grievances', 'people', ShieldCheck),
+                    { ...tab('grievance', 'My Grievances', 'people', ShieldCheck), countKey: 'hr:reply' },
                 ]}
                 accountItems={[
                     { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
@@ -333,11 +333,11 @@ const SecurityDashboard = () => {
             />
 
             {/* Main Content */}
-            <main id="main-scroll-container" className={`flex-1 min-w-0 flex flex-col bg-white relative overflow-y-auto transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main data-shell-content id="main-scroll-container" className={`flex-1 min-w-0 flex flex-col bg-white relative overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
-                    title={TAB_TITLES[activeTab] ?? 'Security Portal'}
+                    title={dashboardContent !== undefined ? dashboardTitle : (TAB_TITLES[activeTab] ?? 'Security Portal')}
                     subtitle={activeTab === 'overview' ? 'Security Monitoring Hub' : undefined}
                     onOpenMenu={() => setSidebarOpen(true)}
                     actions={

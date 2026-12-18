@@ -59,6 +59,17 @@ type Phase = 'starting' | 'recording' | 'paused' | 'mic_lost' | 'stopping' | 'fi
 /** Which step the "Try again" button on the error screen repeats */
 type Retry = { kind: 'finish'; force: boolean } | { kind: 'mic' } | { kind: 'file' } | null;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+const vibrate = (pattern: number | number[]) => {
+    try { navigator.vibrate?.(pattern); } catch { /* haptics are optional */ }
+};
+
+export function pieceStatus(recorded: number, uploaded: number, trouble: boolean): Array<'uploaded' | 'saved' | 'failed'> {
+    const count = Math.max(0, Math.min(recorded, 8));
+    const uploadedCount = Math.max(0, Math.min(count, uploaded));
+    return Array.from({ length: count }, (_, i) => i < uploadedCount
+        ? 'uploaded'
+        : i === count - 1 && trouble ? 'failed' : 'saved');
+}
 
 export function pickMime(): string {
     if (typeof MediaRecorder === 'undefined') return '';
@@ -311,6 +322,7 @@ export default function MeetingRecorder({ space, meetingId, title, file, people,
     const micLost = useCallback(() => {
         if (discarding.current || stoppingOnPurpose.current) return;
         if (!['recording', 'paused', 'starting'].includes(phaseRef.current)) return;
+        vibrate([80, 40, 80]);
         bankTime();
         const rec = recorder.current;
         if (rec) {
@@ -334,6 +346,7 @@ export default function MeetingRecorder({ space, meetingId, title, file, people,
 
     /** A new continuous recording: asks the server for its number, opens the microphone, starts recording in pieces. */
     const openMic = useCallback(async () => {
+        const returningFromLoss = phaseRef.current === 'mic_lost';
         setPhase('starting');
         // Owner 2026-11-13: never reuse a recording number this phone still holds audio for (the server may not have
         // heard of it yet: closed before the first report, or still uploading) — the new pieces would write over it.
@@ -391,6 +404,7 @@ export default function MeetingRecorder({ space, meetingId, title, file, people,
         rec.start(PIECE_MS);
         runStart.current = Date.now();
         setPhase('recording');
+        if (returningFromLoss) vibrate(40);
         startMeter(stream.current);
         void keepAwake();
     }, [failed, heartbeat, keepAwake, keepPiece, meetingId, micLost, onDone, startMeter, url]);
@@ -571,7 +585,7 @@ export default function MeetingRecorder({ space, meetingId, title, file, people,
     const trouble = up.state === 'offline' || up.state === 'retrying';
 
     return (
-        <div className="mx-auto max-w-xl space-y-4 sm:space-y-5">
+        <div className="mx-auto max-w-xl space-y-4 pb-20 sm:space-y-5 sm:pb-0">
             <div className="rounded-3xl border border-zinc-200 bg-white p-5 text-center shadow-sm sm:p-6 dark:border-zinc-800 dark:bg-zinc-900">
                 <p className="truncate text-xs font-bold uppercase tracking-widest text-zinc-500">{title}</p>
 
@@ -678,6 +692,18 @@ export default function MeetingRecorder({ space, meetingId, title, file, people,
                             {!trouble && up.pending > 0 && <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-950/50 dark:text-sky-300">Uploading…</span>}
                             {!trouble && up.pending === 0 && recorded > 0 && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">All uploaded</span>}
                         </p>
+                        {recorded > 0 && (
+                            <div className="mt-2 flex items-center justify-center gap-1.5" aria-label={`${uploaded} of ${recorded} pieces uploaded`}>
+                                {pieceStatus(recorded, uploaded, trouble).map((status, i) => (
+                                    <span key={i} title={status === 'uploaded' ? 'Uploaded' : status === 'failed' ? 'Upload failed — saved on this phone' : 'Saved on this phone'}
+                                        className={`h-3.5 w-3.5 rounded-full border-2 ${
+                                            status === 'uploaded' ? 'border-emerald-500 bg-emerald-500'
+                                                : status === 'failed' ? 'border-red-500 bg-white dark:bg-zinc-900'
+                                                    : 'border-amber-500 bg-amber-100 dark:bg-amber-950/50'
+                                        }`} />
+                                ))}
+                            </div>
+                        )}
                         {storeOk === false && (
                             <p className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
                                 This browser cannot keep a safety copy on the phone. Keep this page open until every piece has uploaded.
@@ -692,10 +718,15 @@ export default function MeetingRecorder({ space, meetingId, title, file, people,
                             <button type="button" onClick={pause} className={`${btn} border border-zinc-300 px-5 font-bold text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800`}>
                                 {phase === 'paused' ? <><Play className="h-4 w-4" /> Resume</> : <><Pause className="h-4 w-4" /> Pause</>}
                             </button>
-                            <button type="button" onClick={stop} className={`${btn} col-span-2 bg-zinc-900 px-6 font-black text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200`}>
+                            <button type="button" onClick={stop} className={`${btn} hidden col-span-2 bg-zinc-900 px-6 font-black text-white hover:bg-zinc-800 sm:flex dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200`}>
                                 <Square className="h-4 w-4" /> Stop and make notes
                             </button>
                         </div>
+                        <button type="button" onClick={stop}
+                            className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 right-3 z-40 mx-auto flex h-14 max-w-md items-center justify-center gap-2 rounded-2xl bg-zinc-900 px-6 text-sm font-black text-white shadow-xl sm:hidden dark:bg-white dark:text-zinc-900"
+                            aria-label="Stop and make notes">
+                            <Square className="h-4 w-4" /> Finish and make notes
+                        </button>
                     </>
                 )}
 

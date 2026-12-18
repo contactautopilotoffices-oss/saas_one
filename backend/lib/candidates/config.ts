@@ -68,7 +68,22 @@ export const INDEX_BUDGET_MS = { cron: 50_000, afterWrite: 40_000, nudge: 20_000
  *   search route's 120 s limit.
  */
 export const PARSE_CALL = { effort: "low", maxTokens: 8000, otherMaxTokens: 1500, timeoutMs: 20_000, budgetMs: 35_000 } as const;
-export const RERANK_CALL = { effort: "medium", maxTokens: 16_000, otherMaxTokens: 8000, timeoutMs: 45_000, budgetMs: 60_000 } as const;
+export const RERANK_CALL = { effort: "medium", maxTokens: 16_000, otherMaxTokens: 8000, timeoutMs: 70_000, budgetMs: 100_000 } as const;
+/**
+ * Owner 2026-12-16 (ranking against a JD): reading the JD into a checklist once per ranking, and the last comparison of
+ * the top candidates with each other. Both run on the ranking's own model job, 'candidate_rank'.
+ */
+export const CHECKLIST_CALL = { effort: "low", maxTokens: 6000, otherMaxTokens: 1500, timeoutMs: 30_000, budgetMs: 45_000 } as const;
+export const COMPARE_CALL = { effort: "medium", maxTokens: 16_000, otherMaxTokens: 2000, timeoutMs: 80_000, budgetMs: 100_000 } as const;
+/** Requirements in one JD checklist: more than this and each check gets shallow. */
+export const MAX_REQUIREMENTS = 8;
+/** The JD text the ranker reads (the JD reader keeps up to MAX_JD_LENGTH; real JDs are 1,000-8,000). */
+export const RANK_JD_CHARS = 8000;
+/** Resume text per candidate in a ranking group, and in the last comparison (contacts and name taken out). */
+export const RANK_RESUME_CHARS = 3500;
+export const COMPARE_RESUME_CHARS = 2500;
+/** The best this many are compared with each other once every group is scored. */
+export const FINAL_COMPARE = 20;
 
 /**
  * AI fix for flagged sheet rows (Control Center job 'candidate_fix'; HR approves every change before it is saved).
@@ -83,8 +98,11 @@ export const SUGGEST_CALL = { effort: "low", maxTokens: 2000, otherMaxTokens: 40
 export const SUGGEST_MAX = 16;
 /** Terms counted on the records per request, after they are on screen: each one is a count query. */
 export const SUGGEST_COUNT_MAX = 20;
-/** The AI ranking compares this many filtered records, in the order HR sees them (one prompt stays small and fast). */
-export const RANK_POOL = 45;
+/**
+ * The AI ranking compares this many filtered records per call, in the order HR sees them. Owner 2026-12-16: 15, down
+ * from 45, now that each record carries its full resume and is checked requirement by requirement.
+ */
+export const RANK_POOL = 15;
 
 export const MAX_QUERY_LENGTH = 4000;
 /**
@@ -108,6 +126,8 @@ export function comparePoolSize(topN: number): number {
  * There is no "skills" criterion yet: the Excel data has no skills column (it arrives with resume parsing).
  */
 export const CRITERION_WEIGHTS: Record<CriterionKey, number> = {
+  // Ranking against a JD (2026-12-16): the checklist score takes the place of role and domain.
+  requirements: 65,
   role: 35,
   experience: 25,
   domain: 15,
@@ -117,6 +137,7 @@ export const CRITERION_WEIGHTS: Record<CriterionKey, number> = {
 };
 
 export const CRITERION_LABELS: Record<CriterionKey, string> = {
+  requirements: "JD requirements",
   role: "Role fit",
   experience: "Experience",
   domain: "Domain / background",

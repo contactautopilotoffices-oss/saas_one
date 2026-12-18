@@ -72,7 +72,7 @@ it("enforces the round plan, panel feedback and manager selection, supports Hold
     assert.equal(view.candidates[0].reviewStage, "final_select");
     await assert.rejects(recordHiringManagerDecision(client, org, actor, { ...review, expectedStage: "on_hold", proposedCtc: undefined }), /annual CTC/);
     assert.equal((await recordHiringManagerDecision(client, org, actor, { ...review, expectedStage: "on_hold" })).screeningNoteMissing, false);
-    assert.equal((await listMembers(client, org, position.id))[0].stage, "pending_approval");
+    assert.equal((await listMembers(client, org, position.id))[0].stage, "salary_pending");
     await assert.rejects(recordHiringManagerDecision(client, org, actor, review), /stage changed/);
     assert.equal((await db.query("select id from recruitment_offers")).rows.length, 0);
     await assert.rejects(createOffer(client, org, actor, { ...offer, proposedCtc: 700000 }, deps), /CTC proposed/);

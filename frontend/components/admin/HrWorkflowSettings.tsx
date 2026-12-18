@@ -35,6 +35,7 @@ import {
 } from '@/backend/lib/candidates/org-workflow';
 import RequisitionFormSettings from './RequisitionFormSettings';
 import HrmsNotificationSettings from './HrmsNotificationSettings';
+import HrRouting from './HrRouting';
 import OrganisationMap from './OrganisationMap';
 import { BTN, BTN_PRI, GLASS, H2, TONE, initials, stageFill } from '../recruitment/workspace/hub-ui';
 
@@ -68,7 +69,7 @@ export default function HrWorkflowSettings({
   approvalSettings: React.ReactNode;
   otherSettings: React.ReactNode;
 }) {
-  const [tab, setTab] = useState<'Organisation' | 'Notifications' | 'Form settings'>('Organisation');
+  const [tab, setTab] = useState<'Organisation' | 'Notifications' | 'HR notifications' | 'Form settings'>('Organisation');
   const [openedForm,setOpenedForm] = useState(false);
   const [showOther, setShowOther] = useState(false),
     [openedNotifications, setOpenedNotifications] = useState(false);
@@ -253,8 +254,8 @@ export default function HrWorkflowSettings({
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-[28px] font-bold tracking-tight">HR Configs</h1>
         <div className="inline-flex max-w-full flex-wrap gap-1 rounded-xl border border-border bg-surface-elevated p-1">
-          {(['Organisation', 'Notifications', 'Form settings'] as const).map((t) => {
-            const Icon = t === 'Organisation' ? Network : t === 'Notifications' ? Bell : BriefcaseBusiness;
+          {(['Organisation', 'Notifications', 'HR notifications', 'Form settings'] as const).map((t) => {
+            const Icon = t === 'Organisation' ? Network : t.toLowerCase().includes('notifications') ? Bell : BriefcaseBusiness;
             return (
               <button
                 key={t}
@@ -303,7 +304,8 @@ export default function HrWorkflowSettings({
         </div>
       )}
       {openedForm && <div hidden={tab !== 'Form settings'}><RequisitionFormSettings key={orgId} orgId={orgId} /></div>}
-      {saved && tab !== 'Form settings' && (
+      {saved && tab === 'HR notifications' && <HrRouting key={orgId} orgId={orgId} people={people} staff/>}
+      {saved && tab !== 'Form settings' && tab !== 'HR notifications' && (
         <>
           <fieldset disabled={busy} className="min-w-0">
             {tab === 'Organisation' && (
@@ -524,6 +526,7 @@ export default function HrWorkflowSettings({
                             />
                           </label>
                         )}
+                        <HrRouting key={orgId} orgId={orgId} people={people} department={current.department}/>
                         <div className="rounded-xl border border-border bg-surface-elevated/60 p-3">
                           <h4 className="flex items-center gap-1.5 text-xs font-bold">
                             <BadgeCheck size={15} className="text-primary" />

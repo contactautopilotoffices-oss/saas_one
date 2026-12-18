@@ -85,8 +85,8 @@ describe("filter panel against the real schema", () => {
     assert.deepEqual(await names(f({ expBasis: "total", expMin: 5, expMax: 9 })), ["Asha", "Chitra", "Dev"]);
     assert.deepEqual(await names(f({ expBasis: "relevant", expMin: 5 })), ["Asha", "Chitra"]);
     assert.deepEqual(await names(f({ notice: ["15"] })), ["Dev"]);
-    assert.deepEqual(await names(f({ notice: ["30"] })), ["Bilal"]);
-    assert.deepEqual(await names(f({ notice: ["90", "more"] })), ["Chitra", "Esha"]);
+    assert.deepEqual(await names(f({ notice: ["30"] })), ["Bilal", "Dev"]);
+    assert.deepEqual(await names(f({ notice: ["90", "more"] })), ["Chitra", "Dev", "Esha"]);
     assert.deepEqual(await names(f({ salaryBasis: "expected", salaryUnit: "month", salaryMin: 60, salaryMax: 100 })), ["Bilal", "Chitra"]);
     assert.deepEqual(await names(f({ salaryBasis: "current", salaryUnit: "year", salaryMax: 6 })), ["Bilal"]);
   });
@@ -101,14 +101,17 @@ describe("filter panel against the real schema", () => {
     assert.deepEqual(await names(f({ sourcedAfter: "2026-09-02", sourcedBefore: "2026-10-31" })), ["Asha"]);
   });
 
-  it("counts the records hidden only for a blank field, and shows them on request", async () => {
-    const strict = await filterRecords(client, ORG, f({ notice: ["30", "60"] }), 1, 50, TODAY);
+  it("keeps unknown notice independent of other blank fields and distinguishes unknown from immediate", async () => {
+    const strict = await filterRecords(client, ORG, f({ notice: ["30", "60"], includeUnknownNotice: false, includeBlank: true }), 1, 50, TODAY);
     assert.equal(strict.total, 2);
-    assert.equal(strict.blankCount, 1); // Dev has no notice period
-    const loose = await filterRecords(client, ORG, f({ notice: ["30", "60"], includeBlank: true }), 1, 50, TODAY);
+    assert.equal(strict.blankCount, 0);
+    const loose = await filterRecords(client, ORG, f({ notice: ["30", "60"] }), 1, 50, TODAY);
     assert.equal(loose.total, 3);
-    assert.equal(loose.blankCount, 1);
+    assert.equal(loose.blankCount, 0);
     assert.ok(loose.records.some((r) => r.fullName === "Dev"));
+    assert.deepEqual(await names(f({ notice: ["15"], includeUnknownNotice: false })), []);
+    assert.deepEqual(await names(f({ includeUnknownNotice: false })), ["Asha", "Bilal", "Chitra", "Esha"]);
+    assert.deepEqual(await names(f({ notice: ["30"], locations: ["Mumbai"] })), ["Bilal"]);
   });
 
   it("does not bring blank records through a word filter or for a filter that cannot be blank", async () => {
@@ -302,7 +305,7 @@ describe("filter logic", () => {
   });
 
   it("names which filtered field a record is blank on", () => {
-    assert.deepEqual(blankFields(record({ noticePeriodDays: null, location: null }), f({ notice: ["30"], locations: ["Thane"] })), ["location", "notice period"]);
+    assert.deepEqual(blankFields(record({ noticePeriodDays: null, location: null }), f({ notice: ["30"], locations: ["Thane"] })), ["location"]);
     assert.deepEqual(blankFields(record({ noticePeriodDays: null }), f({ locations: ["Thane"] })), []);
     assert.deepEqual(blankFields(record({ relevantExpMonths: null }), f({ expBasis: "relevant", expMin: 1 })), ["experience"]);
   });

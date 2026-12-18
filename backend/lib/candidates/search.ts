@@ -12,12 +12,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { JsonCaller } from "./models";
 import { comparePoolSize, EMBEDDING_MODEL, MAX_QUERY_LENGTH, meaningIndexOn, RANK_POOL } from "./config";
 import { embedQuery } from "./embeddings";
-import { filterRecords } from "./filter-search";
-import { describeFilters, specFromFilters, type SearchFilters } from "./filters";
+import { filterRecords, recordsByIds, resumeTexts } from "./filter-search";
+import { describeFilters, relaxStarred, specFromFilters, type SearchFilters } from "./filters";
 import { compact, parseQuery, searchTextFor, specChips, type Preferences, type SearchSpec } from "./query-spec";
 import { CandidateActionError, getRecordRows, toRecord } from "./records";
-import { rerank } from "./rerank";
-import { TOP_N_MAX, TOP_N_MIN, type SearchResponse } from "./types";
+import { compareFinalists, extractChecklist, rerank, scrubResume } from "./rerank";
+import { TOP_N_MAX, TOP_N_MIN, type CandidateRecord, type JobChecklist, type SearchResponse } from "./types";
 
 export interface SearchDeps {
   embed?: (text: string) => Promise<number[]>;
@@ -152,6 +152,10 @@ export async function searchCandidates(
 /**
  * "Rank with AI" on the filter panel (owner 2026-11-06): the same ranking step as a plain-English search, on the records
  * the filters matched, in the order HR sees them. No parse call and no embedding: the filters already say what is wanted.
+ *
+ * Owner 2026-12-15: every matching candidate is ranked, not only the first RANK_POOL. One AI call stays at RANK_POOL
+ * records (a longer one runs past the time limit and skips people), so the page asks for group 1, 2, 3, ... in turn and
+ * merges the scores. `group` is which RANK_POOL-sized slice of the list, in the order HR sees it, to score.
  */
 export async function rankFiltered(
   client: SupabaseClient,
@@ -161,24 +165,31 @@ export async function rankFiltered(
   prefer: Preferences,
   jobText: string,
   deps: SearchDeps = {},
+  group = 1,
+  options: { checklist?: JobChecklist | null; widen?: boolean } = {},
 ): Promise<SearchResponse> {
   const started = Date.now();
   const notices: string[] = [];
-  const matched = await filterRecords(client, orgId, filters, 1, RANK_POOL, deps.today,true);
+  const jd = jobText.trim();
+  // Owner 2026-12-16: against a JD, a candidate with any of the starred keywords is ranked; the checklist scores the rest.
+  const pool = jd && options.widen ? relaxStarred(filters) : filters;
+  const matched = await filterRecords(client, orgId, pool, group, RANK_POOL, deps.today,true);
+  const resumes = await scrubbedResumes(client, orgId, matched.records);
   const retrievedAt = Date.now();
 
   const spec = specFromFilters(filters, prefer);
-  const query = jobText.trim() || spec.summary;
-  const { results, aiRanked, model } = await rerank(query, spec, matched.records, TOP_N_MAX, deps.caller);
+  const query = jd || spec.summary;
+  // The JD is read into a checklist once (group 1); the page sends it back with every other group.
+  const checklist = jd ? options.checklist ?? (matched.records.length ? await extractChecklist(jd, deps.caller) : null) : null;
+  const { results, aiRanked, model } = await rerank(query, spec, matched.records, RANK_POOL, deps.caller, { checklist, jobText: jd, resumes });
   if (matched.records.length && !aiRanked) notices.push("AI ranking is unavailable right now. Please try again in a moment.");
-  if (matched.total > matched.records.length) notices.push(`AI compared the first ${matched.records.length} of ${matched.total} in the current order. Add a filter or change the sort to compare others.`);
   const done = Date.now();
 
   const searchId = await logSearch(client, {
     organization_id: orgId,
     user_id: userId,
     query: query.slice(0, MAX_QUERY_LENGTH),
-    top_n: TOP_N_MAX,
+    top_n: RANK_POOL,
     spec,
     matching_count: matched.total,
     compared_count: matched.records.length,
@@ -197,13 +208,71 @@ export async function rankFiltered(
   return {
     results,
     understood: { summary: describeFilters(filters), chips: [] },
-    topN: TOP_N_MAX,
+    topN: RANK_POOL,
     matchingCount: matched.total,
     comparedCount: matched.records.length,
     aiRanked,
     notices,
     searchId,
+    checklist,
   };
+}
+
+/** Each record's resume, scrubbed for the ranker (contacts masked, the name taken out), by record id. */
+async function scrubbedResumes(client: SupabaseClient, orgId: string, records: CandidateRecord[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (!records.length) return out;
+  const texts = await resumeTexts(client, orgId, records.map((r) => r.candidateId));
+  for (const r of records) {
+    const text = texts.get(r.candidateId);
+    if (text) out.set(r.id, scrubResume(text, r.fullName));
+  }
+  return out;
+}
+
+/**
+ * The last step of "Rank with AI" against a JD (owner 2026-12-16): once every group is scored, the best ones are
+ * compared with each other. `finalists` are record ids best first with their first-pass score and findings. Returns the
+ * ids in the new order, or null when the comparison could not be made (the page then keeps the first-pass order).
+ */
+export async function compareRanked(
+  client: SupabaseClient,
+  orgId: string,
+  userId: string,
+  jobText: string,
+  checklist: JobChecklist,
+  finalists: { id: string; score: number; reasons: string[]; missing: string[] }[],
+  deps: SearchDeps = {},
+): Promise<{ order: string[] | null }> {
+  const started = Date.now();
+  const records = new Map((await recordsByIds(client, orgId, finalists.map((f) => f.id))).map((r) => [r.id, r]));
+  const present = finalists.filter((f) => records.has(f.id));
+  const resumes = await scrubbedResumes(client, orgId, [...records.values()]);
+  const retrievedAt = Date.now();
+  const compared = await compareFinalists(jobText, checklist, present.map((f) => ({
+    record: records.get(f.id)!, resume: resumes.get(f.id) ?? null, score: f.score, reasons: f.reasons, missing: f.missing,
+  })), deps.caller);
+  const done = Date.now();
+  await logSearch(client, {
+    organization_id: orgId,
+    user_id: userId,
+    query: `Final comparison: ${jobText}`.slice(0, MAX_QUERY_LENGTH),
+    top_n: present.length,
+    spec: { summary: "Final comparison of the best-ranked candidates", must: {}, prefer: {}, keywords: [] },
+    matching_count: finalists.length,
+    compared_count: present.length,
+    result_ids: compared?.order ?? present.map((f) => f.id),
+    ai_parsed: false,
+    ai_ranked: !!compared,
+    notices: compared ? [] : ["The final comparison was unavailable; the first-pass order was kept."],
+    parse_ms: 0,
+    retrieve_ms: retrievedAt - started,
+    rerank_ms: done - retrievedAt,
+    total_ms: done - started,
+    parse_model: null,
+    rank_model: compared?.model ?? null,
+  });
+  return { order: compared?.order ?? null };
 }
 
 async function logSearch(

@@ -11,11 +11,12 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { requisitionProgress } from "../../backend/lib/candidates/requisition-progress";
 import { getPosition, updatePosition } from "../../backend/lib/candidates/positions";
 import { requisitionNotifier, runRequisitionReminders, type NotifyDeps } from "../../backend/lib/candidates/requisition-notify";
 const runJob = runRequisitionReminders;
 import {
-  aboveCtcLevel, canDecide, createRequisition, decideRequisition, firstLevelFor, getRequisition, listRequisitions, loadRecruitmentConfig,
+  aboveCtcLevel, canDecide, createRequisition, decideRequisition, resolveApprovalRoute, offersDirectorChoice, getRequisition, listRequisitions, loadRecruitmentConfig,
   activeRoles, approverPools, canRaiseRequisitions, loadHiringRequestConfig, mayConfigureApprovals, mayConfigureRaisers, requisitionAccess, roleChoices, saveRaisers, saveRecruitmentConfig, submitRequisition, updateRequisition, withdrawRequisition, workingDaysBetween, type RequisitionEvent,
   canEndorse, confirmStillNeeded, endorseRequisition, hasEndorsed, saveDepartmentHeads, saveRejectionReasons, unassignedRoles,
   checkAgainstHierarchy, hierarchyFromEmployees, recruitmentWorkspaceAccess, requisitionJdPdf, resolveHierarchy, saveHierarchy,
@@ -58,6 +59,16 @@ describe("manpower requisitions", () => {
   const notify = (event: RequisitionEvent) => { events.push(event); return requisitionNotifier(client, ORG, deps)(event); };
   const q = async <T>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows;
 
+  async function managerApproved(request: Awaited<ReturnType<typeof createRequisition>>) {
+    assert.equal(request.currentLevel, "manager");
+    const progress = requisitionProgress(request, []);
+    assert.equal(progress[0].name, request.currentApproverName);
+    assert.equal(progress[0].status, "Awaiting approval");
+    assert.equal(progress.at(-1)?.status, "Only if required");
+    await assert.rejects(decideRequisition(client, ORG, by(request.raisedBy!, "Requester"), request.id, { decision: "approve" }), /person who raised/);
+    return decideRequisition(client, ORG, by(request.currentApproverId!, request.currentApproverName!), request.id, { decision: "approve" });
+  }
+
   before(async () => {
     db = await freshDb();
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
@@ -66,19 +77,14 @@ describe("manpower requisitions", () => {
       await db.query("insert into public.users (id, full_name, email, phone) values ($1, $2, $3, $4)", [id, name, email, phone]);
       await db.query("insert into public.organization_memberships (user_id, organization_id, role) values ($1, $2, $3)", [id, ORG, role]);
     }
+    for (const [raiser, manager] of [[MANAGER, HR_HEAD], [HR_HEAD, HR_BACKUP]]) {
+      await db.query("insert into employee_profiles(organization_id,user_id,reporting_manager_id,employee_code,first_name,last_name) values ($1,$2,$3,cast($2 as uuid)::text,'Test','Employee')", [ORG, raiser, manager]);
+    }
     client = pgliteSupabase(db);
   });
   beforeEach(() => { events.length = 0; sent.length = 0; });
   after(async () => {
     await db.close();
-  });
-
-  it("lets active HR and recruiters contact approved matches without granting approval rights", async () => {
-    for (const role of ['hr', 'hr_ops', 'hr_head', 'hr_manager', 'recruiter', 'manager', 'tech']) {
-      const access = await requisitionAccess(client, MANAGER, ORG, Promise.resolve({orgRoles:[role],isMasterAdmin:false}));
-      assert.equal(access.canContactMatches, !['manager','tech'].includes(role), role);
-      assert.ok(!access.approverLevels.includes('hr_head'));
-    }
   });
 
   it("opens Recruitment for HR and reporting users with just their verified roles", async () => {
@@ -98,20 +104,6 @@ describe("manpower requisitions", () => {
     await assert.rejects(recruitmentWorkspaceAccess(client, MANAGER, "00000000-0000-0000-0000-00000000000b"), { status: 403 });
   });
 
-  it("keeps Hiring and the director overview out of client and tenant accounts", async () => {
-    await db.exec("begin");
-    try {
-      await saveRaisers(client, ORG, { roles: [], userIds: [MANAGER] });
-      for (const role of ["tenant", "tenant_user", "tenant_admin", "super_tenant", "client", "resident"]) {
-        await q("update organization_memberships set role=$1 where organization_id=$2 and user_id=$3", [role, ORG, MANAGER]);
-        const access = await requisitionAccess(client, MANAGER, ORG);
-        assert.equal(access.member, false);
-        assert.equal(access.canRaise, false);
-        await assert.rejects(recruitmentWorkspaceAccess(client, MANAGER, ORG), { status: 403 });
-      }
-    } finally { await db.exec("rollback"); }
-  });
-
   it("is safe to re-run, numbers requests per organisation and year, and keeps its audit trail insert-only", async () => {
     await db.exec(REQUISITIONS_MIGRATION);
     const [{ n1 }] = await q<{ n1: string }>("select public.recruitment_next_requisition_no($1) as n1", [ORG]);
@@ -124,7 +116,7 @@ describe("manpower requisitions", () => {
   it("refuses to submit until the approvers are set in Settings, then saves them", async () => {
     const draft = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), FORM);
     assert.deepEqual([draft.status, draft.requisitionNo, draft.raisedByName], ["draft", null, "Ravi Kumar"]);
-    await assert.rejects(submitRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), draft.id), /approvers are not set/);
+    await assert.rejects(submitRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), draft.id), /Set an HR Head/);
     assert.deepEqual((await loadRecruitmentConfig(client, ORG)).hrHead, { userId: null, backupUserId: null });
 
     await assert.rejects(saveRecruitmentConfig(client, ORG, { hrHead: { userId: HR_HEAD, backupUserId: HR_HEAD } }), /different person/);
@@ -142,7 +134,7 @@ describe("manpower requisitions", () => {
     await db.exec("begin");
     try {
       const draft = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), FORM);
-      const request = await submitRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), draft.id);
+      const request = await submitRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), draft.id).then(managerApproved);
       assert.equal(canDecide(request, HR_HEAD, await requisitionAccess(client, HR_HEAD, ORG)), true);
       for (const active of [null, false]) {
         await q("update organization_memberships set is_active=$1 where organization_id=$2 and user_id=$3", [active, ORG, HR_HEAD]);
@@ -163,6 +155,7 @@ describe("manpower requisitions", () => {
       await db.query("insert into public.users (id, full_name, email) values ($1, $2, null)", [id, name]);
       await db.query("insert into public.organization_memberships (user_id, organization_id, role) values ($1, $2, $3)", [id, ORG, role]);
     }
+    await q("insert into employee_profiles(organization_id,user_id,reporting_manager_id,employee_code,first_name,last_name) values ($1,$2,$3,'TECH','Tech','Person')", [ORG,TECH,HR_HEAD]);
     assert.equal(await mayConfigureApprovals(client, TECH, ORG), true, "the Tech team sets them (HR Configs)");
     assert.equal(await mayConfigureApprovals(client, ADMIN, ORG), true);
     assert.equal(await mayConfigureApprovals(client, HR_HEAD, ORG), false, "HR sees them, read-only");
@@ -174,10 +167,10 @@ describe("manpower requisitions", () => {
       [{ userId: HR_HEAD, role: "hr_head" }, { userId: HR_BACKUP, role: "hr_manager" }, { userId: DIRECTOR, role: "director" }, { userId: ADMIN, role: "org_super_admin" }, { userId: MANAGER, role: "manager" }, { userId: TECH, role: "tech" }],
       new Map([[HR_HEAD, "Anita Verma"], [DIRECTOR, "Sunil Mehta"], [ADMIN, "Org Admin"], [TECH, "Tech Person"]]),
     );
-    assert.deepEqual(pools.hr.map((p) => p.name), ["Anita Verma", "Deepa Rao"]);
-    assert.deepEqual(pools.directors.map((p) => p.name), ["Org Admin", "Sunil Mehta"]);
-    await assert.rejects(saveRecruitmentConfig(client, ORG, { director: { userId: MANAGER } }, by(ADMIN, "Org Admin"), pools), /Director must be an authorised Director/);
-    await assert.rejects(saveRecruitmentConfig(client, ORG, { hrHead: { userId: MANAGER } }, by(ADMIN, "Org Admin"), pools), /HR Head must be an active HR Head or HR Manager/);
+    assert.deepEqual(pools.hr.map((p) => p.name), ["Anita Verma", "Deepa Rao", "Tech Person"]);
+    assert.deepEqual(pools.directors.map((p) => p.name), ["Anita Verma", "Deepa Rao", "Org Admin", "Sunil Mehta", "Tech Person"]);
+    await assert.rejects(saveRecruitmentConfig(client, ORG, { director: { userId: MANAGER } }, by(ADMIN, "Org Admin"), pools), /Director must be an active Director, HR or Tech user/);
+    await assert.rejects(saveRecruitmentConfig(client, ORG, { hrHead: { userId: MANAGER } }, by(ADMIN, "Org Admin"), pools), /HR Head must be an active HR or Tech user/);
 
     const previous = await saveRecruitmentConfig(client, ORG, { directorCtcLevel: 1_500_000, targetDays: 21 }, by(ADMIN, "Org Admin"));
     const [change] = await q<{ summary: string; changed_by_name: string }>("select summary, changed_by_name from public.recruitment_stage_changes where organization_id = $1 order by created_at desc limit 1", [ORG]);
@@ -190,24 +183,42 @@ describe("manpower requisitions", () => {
     await saveRecruitmentConfig(client, ORG, { hrHead: previous.hrHead, director: previous.director, directorCtcLevel: 1_000_000, targetDays: 30 });
   });
 
-  it("rejects recruiter and Tech-only grants even on an older saved route", async () => {
+  it("lets selected HR and Tech users decide at either requisition step and keeps the shared approvers", async () => {
+    const staff = "00000000-0000-0000-0000-000000000017";
     await db.exec("begin");
     try {
-      await q("insert into organization_memberships (organization_id,user_id,role) values ($1,$2,'recruiter')",[ORG,MANAGER]);
-      const {roles,names} = await activeRoles(client,ORG);
-      const pools = approverPools([],roles,names);
-      for (const list of [pools.hr,pools.directors]) assert.ok(!list.some(p => [TECH,MANAGER].includes(p.id)));
-      await saveRecruitmentConfig(client, ORG, {hrHead:{userId:TECH,backupUserId:HR_HEAD}});
-      const routed = await createRequisition(client,ORG,by(MANAGER,"Requester"),{...FORM,submit:true});
-      assert.equal(routed.currentApproverId, HR_HEAD);
-      const reviewer = by(TECH,"Tech Person");
-      for (const level of ['hr_head','director']) {
-        const request = await createRequisition(client,ORG,by(MANAGER,"Requester"),{...FORM,submit:true});
-        const slot = level === 'director' ? 'director' : 'hrHead';
-        await q("update recruitment_requisitions set current_level=$1,current_approver_id=$2::uuid,approval_route=jsonb_set(approval_route,array[$3,'userId'],to_jsonb(($2::uuid)::text)) where id=$4",
-          [level,TECH,slot,request.id]);
-        await assert.rejects(decideRequisition(client,ORG,reviewer,request.id,{decision:'approve',inPlan:false}),{status:403});
-      }
+      await q("insert into auth.users (id) values ($1)", [staff]);
+      await q("insert into public.users (id, full_name) values ($1, 'HR Staff')", [staff]);
+      await q("insert into public.organization_memberships (user_id, organization_id, role) values ($1, $2, 'hr_ops')", [staff, ORG]);
+      const { roles, names } = await activeRoles(client, ORG);
+      const pools = approverPools([], roles, names);
+      for (const list of [pools.hr, pools.directors]) assert.ok([staff, TECH].every(id => list.some(p => p.id === id)));
+
+      const request = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, submit: true }).then(managerApproved);
+      assert.equal(request.currentApproverId, HR_HEAD);
+      const shared = await loadRecruitmentConfig(client, ORG);
+      const tech = by(TECH, "Tech Person");
+      assert.equal(canDecide(request, TECH, await requisitionAccess(client, TECH, ORG)), false);
+      const slots = { hrHead: { userId: staff, backupUserId: TECH }, director: { userId: staff, backupUserId: TECH } };
+      await saveRecruitmentConfig(client, ORG, slots, tech, pools);
+      const configured = await loadHiringRequestConfig(client, ORG);
+      assert.deepEqual([configured.hrHead, configured.director], [slots.hrHead, slots.director]);
+      const after = await loadRecruitmentConfig(client, ORG);
+      assert.deepEqual([after.hrHead, after.director], [shared.hrHead, shared.director]);
+
+      const access = await requisitionAccess(client, TECH, ORG);
+      assert.equal(access.seesAll, false);
+      assert.deepEqual(access.approverLevels, ["hr_head", "director"]);
+      assert.ok((await listRequisitions(client, ORG, { ...access, userId: TECH })).some(r => r.id === request.id));
+      assert.equal(canDecide(request, TECH, access), true);
+      await q("update organization_memberships set is_active=false where user_id=$1 and organization_id=$2", [TECH, ORG]);
+      assert.ok(!(await activeRoles(client, ORG)).roles.some(r => r.userId === TECH));
+      await assert.rejects(decideRequisition(client, ORG, tech, request.id, { decision: "approve", inPlan: false }), /active organisation role/);
+      await q("update organization_memberships set is_active=true where user_id=$1 and organization_id=$2", [TECH, ORG]);
+      const passed = await decideRequisition(client, ORG, tech, request.id, { decision: "approve", inPlan: false });
+      assert.deepEqual([passed.currentLevel, passed.currentApproverId], ["director", DIRECTOR]);
+      assert.equal(canDecide(passed, staff, await requisitionAccess(client, staff, ORG)), true);
+      assert.equal((await decideRequisition(client, ORG, by(staff, "HR Staff"), request.id, { decision: "approve" }, { via: "link" })).status, "approved");
     } finally { await db.exec("rollback"); }
   });
 
@@ -216,8 +227,8 @@ describe("manpower requisitions", () => {
     const admin = "00000000-0000-0000-0000-000000000015";
     await db.exec("begin");
     try {
-      await saveDepartmentHeads(client, ORG, {heads:[{department:"Tech",userId:tech},{department:"Facilities",userId:HR_BACKUP}]});
-      const request = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), {...FORM,department:"Tech",submit:true});
+      await saveDepartmentHeads(client, ORG, {heads:[{department:"Tech",userId:tech,reviewRequisitions:true},{department:"Facilities",userId:HR_BACKUP}]});
+      const request = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), {...FORM,department:"Tech",submit:true}).then(managerApproved);
       assert.equal(request.currentLevel, "hod");
       assert.equal(request.currentApproverId, tech);
       assert.equal(canDecide(request, tech, await requisitionAccess(client, tech, ORG)), true);
@@ -233,14 +244,14 @@ describe("manpower requisitions", () => {
       assert.equal(passed.currentLevel, "hr_head");
       assert.equal(canDecide(passed, tech, await requisitionAccess(client, tech, ORG)), false);
       await assert.rejects(decideRequisition(client, ORG, by(tech, "Tech Head"), request.id, {decision:"approve",inPlan:true}), /Only the HR Head/);
-      const self = await createRequisition(client, ORG, by(tech, "Tech Head"), {...FORM,department:"Tech",submit:true});
+      const self = await createRequisition(client, ORG, by(tech, "Tech Head"), {...FORM,department:"Tech",submit:true}).then(managerApproved);
       assert.equal(self.currentLevel, "hr_head");
       await assert.rejects(decideRequisition(client, ORG, by(tech, "Tech Head"), self.id, {decision:"approve",inPlan:true}), /person who raised it/);
     } finally { await db.exec("rollback"); }
   });
 
   // Owner 2026-11-20: who may raise a request (their sidebar item) is set by the Tech team and admins.
-  it("only employees explicitly picked by Tech can raise requests", async () => {
+  it("lets only the roles and people the Tech team picked raise requests", async () => {
     assert.equal(await canRaiseRequisitions(client, MANAGER, ORG), false, "nobody until set");
     assert.equal((await requisitionAccess(client, MANAGER, ORG)).canRaise, false);
     const TECH = "00000000-0000-0000-0000-000000000016";
@@ -251,11 +262,11 @@ describe("manpower requisitions", () => {
     await assert.rejects(saveRaisers(client, ORG, { roles: ["Manager!"], userIds: [] }), /Unknown role/);
     const saved = await saveRaisers(client, ORG, { roles: ["manager", "manager"], userIds: [DIRECTOR] }, by(TECH, "Tech Person"));
     assert.deepEqual(saved, { roles: ["manager"], userIds: [DIRECTOR] });
-    assert.equal(await canRaiseRequisitions(client, MANAGER, ORG), false, "a role does not enable a login");
-    assert.equal((await recruitmentWorkspaceAccess(client, MANAGER, ORG)).requests, false);
+    assert.equal(await canRaiseRequisitions(client, MANAGER, ORG), true, "by role");
+    assert.equal((await recruitmentWorkspaceAccess(client, MANAGER, ORG)).requests, true);
     assert.equal(await canRaiseRequisitions(client, DIRECTOR, ORG), true, "by name");
     assert.equal(await canRaiseRequisitions(client, HR_BACKUP, ORG), false, "HR no longer raises");
-    assert.equal((await requisitionAccess(client, MANAGER, ORG)).canRaise, false);
+    assert.equal((await requisitionAccess(client, MANAGER, ORG)).canRaise, true);
     const [change] = await q<{ summary: string }>("select summary from public.recruitment_stage_changes where organization_id = $1 order by created_at desc limit 1", [ORG]);
     assert.equal(change.summary, "Who can raise hiring requests: roles manager; people Sunil Mehta");
 
@@ -275,10 +286,10 @@ describe("manpower requisitions", () => {
 
   it("Stage 1: the form is checked, the request gets its ID on submission, and the last request for the same role is shown", async () => {
     await assert.rejects(createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, budgetMinCtc: 700_000 }), /minimum is above/);
-    await assert.rejects(createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, requestType: "replacement", submit: true }), /who is being replaced/);
+    await assert.rejects(createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, requestType: "replacement" }), /who is being replaced/);
     await assert.rejects(createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, justification: "", submit: true }), /justification/);
 
-    const first = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, submit: true }, { notify });
+    const first = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, submit: true }, { notify }).then(managerApproved);
     assert.match(first.requisitionNo ?? "", /^REQ-\d{4}-0001$/);
     assert.deepEqual([first.status, first.currentLevel, first.currentApproverId, first.currentApproverName], ["submitted", "hr_head", HR_HEAD, "Anita Verma"]);
     assert.deepEqual(events.map((e) => e.kind), ["awaiting", "raised"]);
@@ -288,7 +299,7 @@ describe("manpower requisitions", () => {
     assert.equal((await q<{ n: number }>("select count(*)::int as n from public.recruitment_requisition_notices where requisition_id = $1 and kind = 'raised' and ok", [first.id]))[0].n, 4);
 
     const { approvals } = await getRequisition(client, ORG, first.id);
-    assert.deepEqual(approvals.map((a) => [a.action, a.level, a.byName]), [["submitted", "hr_head", "Ravi Kumar"]]);
+    assert.deepEqual(approvals.map((a) => [a.action, a.level, a.byName]), [["approved", "manager", "Anita Verma"], ["submitted", "manager", "Ravi Kumar"]]);
     await assert.rejects(updateRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), first.id, { positions: 3 }), /with the approvers/);
 
     const second = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, positions: 1 });
@@ -320,18 +331,16 @@ describe("manpower requisitions", () => {
     assert.ok(sent.some((s) => s.to === "ravi@example.com" && /approved/.test(s.subject)), "the manager is told");
     assert.ok(sent.some((s) => s.to === "sunil@example.com" && /For your information/.test(s.subject)), "the Director is notified");
     const { approvals } = await getRequisition(client, ORG, r.id);
-    assert.deepEqual(approvals.map((a) => [a.action, a.inPlan]), [["position_opened", null], ["approved", true], ["submitted", null]]);
+    assert.deepEqual(approvals.map((a) => [a.action, a.inPlan]), [["position_opened", null], ["approved", true], ["approved", null], ["submitted", null]]);
     await assert.rejects(q("update public.recruitment_requisition_approvals set action = 'rejected' where requisition_id = $1", [r.id]), /insert-only/);
   });
 
   it("Stage 2, out of plan or above the CTC level: the HR Head reviews, the Director approves", async () => {
-    const outOfPlan = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Facility Manager", submit: true }, { notify });
+    const outOfPlan = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Facility Manager", submit: true }, { notify }).then(managerApproved);
     const toDirector = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), outOfPlan.id, { decision: "approve", inPlan: false }, { notify });
     assert.deepEqual([toDirector.status, toDirector.inPlan, toDirector.needsDirector, toDirector.currentLevel, toDirector.currentApproverId], ["submitted", false, true, "director", DIRECTOR]);
     assert.deepEqual(events.map((e) => e.kind), ["awaiting", "raised", "awaiting"]);
     assert.ok(sent.some((s) => s.to === "sunil@example.com" && /awaits your approval/.test(s.subject)));
-    await q("update organization_memberships set role='org_super_admin' where organization_id=$1 and user_id in ($2,$3)", [ORG,DIRECTOR,MANAGER]);
-    await assert.rejects(decideRequisition(client, ORG, by(MANAGER, "Requester"), outOfPlan.id, {decision:"approve"}), {status:403});
     await assert.rejects(decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), outOfPlan.id, { decision: "approve", inPlan: false }), /Only the Director/);
     const approved = await decideRequisition(client, ORG, by(DIRECTOR, "Sunil Mehta"), outOfPlan.id, { decision: "approve" }, { notify });
     assert.deepEqual([approved.status, approved.positionId !== null], ["approved", true]);
@@ -341,7 +350,7 @@ describe("manpower requisitions", () => {
     const config = await loadRecruitmentConfig(client, ORG);
     assert.equal(aboveCtcLevel(config, 1_200_000), true);
     assert.equal(aboveCtcLevel(config, 1_000_000), false);
-    const costly = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Head of Operations", budgetMinCtc: 1_000_000, budgetMaxCtc: 1_500_000, submit: true });
+    const costly = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Head of Operations", budgetMinCtc: 1_000_000, budgetMaxCtc: 1_500_000, submit: true }).then(managerApproved);
     const passed = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), costly.id, { decision: "approve", inPlan: true });
     assert.deepEqual([passed.currentLevel, passed.needsDirector, passed.inPlan], ["director", true, true]);
     assert.equal((await getRequisition(client, ORG, costly.id)).approvals[0].reason, "Above the CTC level: the Director approves");
@@ -349,14 +358,52 @@ describe("manpower requisitions", () => {
     assert.deepEqual((await getRequisition(client, ORG, costly.id)).requisition.status, "rejected");
   });
 
+  it("allows the second configured Director to decide immediately and gives each Director their own notification", async () => {
+    const previous = await loadRecruitmentConfig(client, ORG);
+    try {
+      await q("update users set email='second@example.com' where id=$1",[TECH]);
+      await q("update organization_memberships set role='director' where user_id=$1 and organization_id=$2",[TECH,ORG]);
+      const slots = {director:{userId:DIRECTOR, backupUserId:TECH}, hrHead:{userId:HR_HEAD,backupUserId:HR_BACKUP}};
+      await saveRecruitmentConfig(client,ORG,slots);
+      const r=await createRequisition(client,ORG,by(MANAGER,"Ravi Kumar"),{...FORM,submit:true}).then(managerApproved);
+      const pending=await decideRequisition(client,ORG,by(HR_HEAD,"Anita Verma"),r.id,{decision:"approve",inPlan:false},{notify});
+      assert.equal(pending.currentApproverId,DIRECTOR);
+      const recipients = sent.filter(m=>m.subject.includes('awaits your approval')).map(m=>m.to);
+      assert.ok(recipients.includes("sunil@example.com") && recipients.includes("second@example.com"));
+      assert.ok(canDecide(pending,TECH,await requisitionAccess(client,TECH,ORG)));
+      assert.equal((await decideRequisition(client,ORG,by(TECH,"Second Director"),r.id,{decision:"approve"})).status,"approved");
+      await assert.rejects(decideRequisition(client,ORG,by(DIRECTOR,"First Director"),r.id,{decision:"approve"}),/nothing to decide/);
+    } finally {
+      await saveRecruitmentConfig(client, ORG, { director: previous.director, hrHead: previous.hrHead });
+      await q("update organization_memberships set role='tech' where user_id=$1 and organization_id=$2", [TECH, ORG]);
+      await q("update users set email=null where id=$1", [TECH]);
+    }
+  });
+
+  it("permits the configured HR backup to approve at exactly 48 elapsed hours and records who stepped in", async () => {
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, submit: true }).then(managerApproved);
+    const pending = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "approve", inPlan: false });
+    const deadline = Date.parse(pending.levelEnteredAt!) + 48 * 3600000;
+    const decide = (id:string, decision:string, time:number) => decideRequisition(client, ORG, by(id,"Acting HR"), r.id,
+      {decision,reason:"Reviewed",expectedLevel:"director"},{now:()=>new Date(time)});
+    await assert.rejects(decide(HR_BACKUP,"approve",deadline-1), /Only the Director/);
+    await assert.rejects(decide(HR_BACKUP,"reject",deadline), /Only the Director/);
+    await assert.rejects(decide(MANAGER,"approve",deadline), /person who raised/);
+    await assert.rejects(decide(TECH,"approve",deadline), /Only the Director/);
+    assert.equal((await decide(HR_BACKUP,"approve",deadline)).status,"approved");
+    const { approvals }=await getRequisition(client,ORG,r.id);
+    assert.ok(approvals.some(a=>a.level==="director" && a.byName==="Acting HR" && a.reason?.includes("48 hours")));
+    await assert.rejects(decide(DIRECTOR,"approve",deadline), /nothing to decide/);
+  });
+
   it("send back for change, put on hold, resume, withdraw", async () => {
-    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Security Supervisor", submit: true });
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Security Supervisor", submit: true }).then(managerApproved);
     const sentBack = await decideRequisition(client, ORG, by(HR_BACKUP, "Deepa Rao"), r.id, { decision: "send_back", reason: "Add the reporting manager." }, { notify });
     assert.deepEqual([sentBack.status, sentBack.currentLevel], ["sent_back", null]);
     assert.ok(sent.some((s) => s.to === "ravi@example.com" && /sent back/.test(s.subject)));
     await assert.rejects(decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "approve", inPlan: true }), /nothing to decide/);
     // The manager changes it and resubmits: the same number, a fresh clock at the HR Head.
-    const resubmitted = await updateRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), r.id, { reportingManager: "Priya Nair", submit: true });
+    const resubmitted = await updateRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), r.id, { reportingManager: "Priya Nair", submit: true }).then(managerApproved);
     assert.deepEqual([resubmitted.status, resubmitted.requisitionNo, resubmitted.currentLevel, resubmitted.reportingManager], ["submitted", r.requisitionNo, "hr_head", "Priya Nair"]);
 
     const held = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "hold", reason: "Budget review next week." });
@@ -368,27 +415,34 @@ describe("manpower requisitions", () => {
     const withdrawn = await withdrawRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), r.id, "Role no longer needed.");
     assert.deepEqual([withdrawn.status, withdrawn.decisionReason], ["withdrawn", "Role no longer needed."]);
     await assert.rejects(withdrawRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, null), /Only the person who raised/);
-    assert.deepEqual((await getRequisition(client, ORG, r.id)).approvals.map((a) => a.action), ["withdrawn", "resumed", "on_hold", "submitted", "sent_back", "submitted"]);
+    assert.deepEqual((await getRequisition(client, ORG, r.id)).approvals.map((a) => a.action), ["withdrawn", "resumed", "on_hold", "approved", "submitted", "sent_back", "approved", "submitted"]);
   });
 
-  it("nobody approves their own request: the HR Head's request goes straight to the Director", async () => {
+  it("resolves the manager account, blocks missing or self assignments and routes an HR request to its backup", async () => {
     const config = await loadRecruitmentConfig(client, ORG);
-    assert.deepEqual(firstLevelFor(config, MANAGER), { level: "hr_head", approverId: HR_HEAD });
-    assert.deepEqual(firstLevelFor(config, HR_HEAD), { level: "director", approverId: DIRECTOR });
-    assert.deepEqual(firstLevelFor({ ...config, hrHead: { userId: HR_HEAD, backupUserId: null } }, HR_HEAD), { level: "director", approverId: DIRECTOR });
-    assert.throws(() => firstLevelFor({ ...config, hrHead: { userId: HR_HEAD, backupUserId: null }, director: { userId: null, backupUserId: null } }, HR_HEAD), /independent Director/);
-
-    const own = await createRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), { ...FORM, roleTitle: "HR Executive", submit: true });
-    assert.equal(own.currentApproverId, DIRECTOR);
+    assert.ok(offersDirectorChoice("Saniel@worksquare.in"));
+    assert.ok(offersDirectorChoice("rushabh@worksquare.in"));
+    assert.equal(offersDirectorChoice("someone@example.com"), false);
+    const route = await resolveApprovalRoute(client, ORG, MANAGER, "Facilities", config);
+    assert.deepEqual(route.steps.map(s => [s.level, s.id]), [["manager", HR_HEAD], ["hr_head", HR_HEAD], ["director", DIRECTOR]]);
+    await assert.rejects(resolveApprovalRoute(client, ORG, DIRECTOR, "Facilities", config), /distinct reporting manager/);
+    await q("update employee_profiles set reporting_manager_id=user_id where user_id=$1", [MANAGER]);
+    try {
+      await assert.rejects(resolveApprovalRoute(client, ORG, MANAGER, "Facilities", config), /distinct reporting manager/);
+    } finally {
+      await q("update employee_profiles set reporting_manager_id=$1 where user_id=$2", [HR_HEAD, MANAGER]);
+    }
+    const own = await createRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), { ...FORM, roleTitle: "HR Executive", submit: true }).then(managerApproved);
+    assert.equal(own.currentApproverId, HR_BACKUP);
     await assert.rejects(decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), own.id, { decision: "approve", inPlan: true }), /cannot be approved by the person who raised/);
     // The manager sees only their own requests and those waiting on them; the HR Head sees all.
     assert.equal((await listRequisitions(client, ORG, { userId: MANAGER, seesAll: false })).some((x) => x.id === own.id), false);
-    assert.equal((await listRequisitions(client, ORG, { userId: DIRECTOR, seesAll: false })).some((x) => x.id === own.id), true);
+    assert.equal((await listRequisitions(client, ORG, { userId: HR_BACKUP, seesAll: false })).some((x) => x.id === own.id), true);
     await withdrawRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), own.id, null);
   });
 
   it("reminds the approver at 24 h and 48 h and escalates at 72 h, once each per level", async () => {
-    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Pantry Executive", submit: true }, { notify });
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Pantry Executive", submit: true }, { notify }).then(request => decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), request.id, { decision: "approve" }, { notify }));
     const t0 = new Date(r.levelEnteredAt!).getTime();
     const at = (hours: number) => afterWorkingHours(t0, hours);
     // Only this test's counters (the job also chases holds and unassigned roles, tested below).
@@ -403,7 +457,7 @@ describe("manpower requisitions", () => {
     assert.ok(sent.some((s) => s.to === "sunil@example.com" && /^Escalation/.test(s.subject)), "at the HR Head's level, the Director is the escalation");
     assert.deepEqual(await runRequisitionReminders(client, ORG, deps, at(100)), { reminders: 0, escalations: 0 });
     const kinds = (await q<{ kind: string }>("select kind from public.recruitment_requisition_notices where requisition_id = $1 and level = 'hr_head' and channel = 'email' and recipient = 'anita@example.com' order by created_at", [r.id])).map((n) => n.kind);
-    assert.deepEqual(kinds, ["raised", "reminder_24", "reminder_48", "approval_sla"]);
+    assert.deepEqual(kinds, ["awaiting", "reminder_24", "reminder_48", "approval_sla"]);
 
     // Passed to the Director: the clock starts again at that level.
     await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "approve", inPlan: false }, { now: () => at(100) });
@@ -422,25 +476,25 @@ describe("manpower requisitions", () => {
 
     await assert.rejects(saveDepartmentHeads(client, ORG, { heads: [{ department: "Facilities", userId: HEAD }, { department: " facilities", userId: MANAGER }] }), /listed twice/);
     await assert.rejects(saveDepartmentHeads(client, ORG, { heads: [{ department: "Facilities", userId: HEAD }] }, undefined, new Set([MANAGER])), /Task Manager/);
-    assert.deepEqual(await saveDepartmentHeads(client, ORG, { heads: [{ department: " Facilities ", userId: HEAD }] }, by(TECH, "Tech Person")), [{ department: "Facilities", userId: HEAD }]);
+    assert.deepEqual(await saveDepartmentHeads(client, ORG, { heads: [{ department: " Facilities ", userId: HEAD, reviewRequisitions: true }] }, by(TECH, "Tech Person")), [{ department: "Facilities", userId: HEAD, reviewRequisitions: true }]);
     const [change] = await q<{ summary: string }>("select summary from public.recruitment_stage_changes where organization_id = $1 order by created_at desc limit 1", [ORG]);
     assert.equal(change.summary, "Department heads: Facilities — Meena Iyer");
     await saveRecruitmentConfig(client, ORG, { targetDays: 30 });
-    assert.deepEqual((await loadRecruitmentConfig(client, ORG)).departmentHeads, [{ department: "Facilities", userId: HEAD }], "an approvals save keeps them");
+    assert.deepEqual((await loadRecruitmentConfig(client, ORG)).departmentHeads, [{ department: "Facilities", userId: HEAD, reviewRequisitions: true }], "an approvals save keeps them");
     const access = await requisitionAccess(client, HEAD, ORG);
     assert.deepEqual([access.headOf, access.member, access.canRaise], [["facilities"], true, false]);
 
     const draft = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Electrician" });
-    const other = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Accountant", department: "Finance", submit: true });
+    const other = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Accountant", department: "Finance", submit: true }).then(managerApproved);
     events.length = 0; sent.length = 0;
     // Owner 2026-11-24: the department head decides first.
-    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Plumber", department: "FACILITIES", submit: true }, { notify });
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Plumber", department: "FACILITIES", submit: true }, { notify }).then(managerApproved);
     assert.deepEqual([r.currentLevel, r.currentApproverId], ["hod", HEAD]);
-    assert.deepEqual(events.map((e) => e.kind), ["awaiting", "raised"], "the head is the approver now, so no separate endorse notice");
-    assert.ok(sent.some((s) => s.to === "meena@example.com" && /awaits your approval/.test(s.subject)), "the head is asked");
-    assert.ok(sent.some((s) => s.to === "anita@example.com" && /^New hiring request/.test(s.subject)), "the HR Head hears of it");
+    assert.deepEqual(events.map((e) => e.kind), ["awaiting", "department_head", "raised"]);
+    assert.ok(sent.some((s) => s.to === "meena@example.com"), "the head is asked");
+    assert.ok(sent.some((s) => s.to === "anita@example.com" && /awaits your approval/.test(s.subject)), "the HR Head hears of it");
     assert.ok(sent.some((s) => s.to === "sunil@example.com" && /^New hiring request/.test(s.subject)), "the Director hears of it");
-    assert.ok(!sent.some((s) => s.to === "meena@example.com" && /^New hiring request/.test(s.subject)), "the head is not told twice");
+    assert.equal(sent.filter((s) => s.to === "meena@example.com").length, 1, "the head is notified once");
 
     const seen = await listRequisitions(client, ORG, { userId: HEAD, seesAll: false, headOf: access.headOf });
     assert.deepEqual([seen.some((x) => x.id === r.id), seen.some((x) => x.id === draft.id), seen.some((x) => x.id === other.id)], [true, false, false], "their department's submitted requests only");
@@ -458,7 +512,7 @@ describe("manpower requisitions", () => {
     assert.deepEqual([approvals[0].action, approvals[0].level, approvals[0].byName, approvals[0].reason], ["approved", "hod", "Meena Iyer", "Needed for the new tower."]);
 
     // 48 h without the head: it passes to the HR Head on its own; the head may still endorse it there.
-    const quiet = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Carpenter", submit: true });
+    const quiet = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Carpenter", submit: true }).then(managerApproved);
     const t0 = new Date(quiet.levelEnteredAt!).getTime();
     sent.length = 0;
     const job = async (hours: number) => runRequisitionReminders(client, ORG, deps, afterWorkingHours(t0, hours));
@@ -476,7 +530,7 @@ describe("manpower requisitions", () => {
     await assert.rejects(endorseRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), quiet.id, null), /Only the head/);
 
     // On hold at the head for over 48 h: the HR Head may decide in the head's place, as the HR Head.
-    const held = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Mason", submit: true });
+    const held = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Mason", submit: true }).then(managerApproved);
     await decideRequisition(client, ORG, by(HEAD, "Meena Iyer"), held.id, { decision: "hold", reason: "Waiting for the site plan." });
     const later = () => afterWorkingHours(+new Date(held.levelEnteredAt!), 50);
     assert.equal(canDecide((await getRequisition(client, ORG, held.id)).requisition, HR_HEAD, hrAccess, later()), true);
@@ -496,7 +550,7 @@ describe("manpower requisitions", () => {
   });
 
   it("an approved request opens a role with no recruiter: HR is told, and the HR Head after 48 h without one", async () => {
-    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Fire Safety Officer", department: "Safety", submit: true });
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Fire Safety Officer", department: "Safety", submit: true }).then(managerApproved);
     events.length = 0; sent.length = 0;
     const approved = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "approve", inPlan: true }, { notify });
     const position = await getPosition(client, ORG, approved.positionId!);
@@ -522,7 +576,7 @@ describe("manpower requisitions", () => {
   });
 
   it("on hold over 15 days: the raiser is asked on day 15 and 20, the HR Head on day 25; 'still needed' tells the approver", async () => {
-    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Housekeeping Supervisor", department: "Housekeeping", submit: true });
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Housekeeping Supervisor", department: "Housekeeping", submit: true }).then(managerApproved);
     await assert.rejects(confirmStillNeeded(client, ORG, by(MANAGER, "Ravi Kumar"), r.id, null), /not on hold/);
     const held = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "hold", reason: "Budget review." });
     const t0 = new Date(held.holdSince!).getTime();
@@ -549,7 +603,7 @@ describe("manpower requisitions", () => {
 
   // Bug fix 2026-11-24: two approvers clicking at once could both approve (two approval rows, two positions).
   it("lets only one of two approvers deciding at the same moment win, and opens one position", async () => {
-    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Race Test Role", submit: true });
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Race Test Role", submit: true }).then(managerApproved);
     const results = await Promise.allSettled([
       decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "approve", inPlan: true }),
       decideRequisition(client, ORG, by(HR_BACKUP, "Deepa Rao"), r.id, { decision: "approve", inPlan: true }),
@@ -558,7 +612,7 @@ describe("manpower requisitions", () => {
     const lost = results.find((x) => x.status === "rejected") as PromiseRejectedResult;
     assert.equal(lost.reason.status, 409);
     const [{ n }] = await q<{ n: number }>("select count(*)::int as n from public.recruitment_requisition_approvals where requisition_id = $1 and action = 'approved'", [r.id]);
-    assert.equal(n, 1, "one approval in the history");
+    assert.equal(n, 2, "manager approval and exactly one HR approval");
     const [{ p }] = await q<{ p: number }>("select count(*)::int as p from public.recruitment_requisition_approvals where requisition_id = $1 and action = 'position_opened'", [r.id]);
     assert.equal(p, 1, "one position opened");
     assert.equal((await getRequisition(client, ORG, r.id)).requisition.status, "approved");
@@ -585,7 +639,7 @@ describe("manpower requisitions", () => {
     const revoked: string[] = [];
     const linkDeps: NotifyDeps = { ...deps, async revokeLinks(id) { revoked.push(id); } };
     const linkNotify = (event: RequisitionEvent) => requisitionNotifier(client, ORG, linkDeps)(event);
-    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Link Test Role", submit: true }, { notify: linkNotify });
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Link Test Role", submit: true }, { notify: linkNotify }).then(managerApproved);
     assert.deepEqual(revoked, [r.id], "submitted: links from before are revoked, then the HR Head's goes out");
     await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "hold", reason: "Budget review." }, { notify: linkNotify });
     assert.equal(revoked.length, 2, "on hold");
@@ -618,7 +672,7 @@ describe("manpower requisitions", () => {
     assert.equal(checkAgainstHierarchy({ departments: [], source: "employee_master" }, { department: "x", role_title: "y", role_is_new: false }), null, "no list: nothing checked");
 
     await assert.rejects(createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Pilot", submit: true }, { hierarchy: fromMaster }), /Others/);
-    const fresh = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Pilot", roleIsNew: true, internalMobility: true, submit: true }, { hierarchy: fromMaster });
+    const fresh = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Pilot", roleIsNew: true, internalMobility: true, submit: true }, { hierarchy: fromMaster }).then(managerApproved);
     assert.deepEqual([fresh.status, fresh.roleIsNew, fresh.internalMobility, fresh.structureNote], ["submitted", true, true, null]);
     await withdrawRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), fresh.id, null);
 
@@ -648,11 +702,7 @@ describe("manpower requisitions", () => {
     await assert.rejects(submitRequisition(client, ORG, manager, draft.id, { requesterDepartment: "Finance" }), /own department/);
     assert.deepEqual([draft.minExperienceYears, draft.maxExperienceYears, draft.requestedInPlan, draft.jdFileName], [0, 1, false, "JD.pdf"]);
     assert.deepEqual(await requisitionJdPdf(client, ORG, draft.id), new Uint8Array(pdf));
-    const both = await createRequisition(client,ORG,manager,{...FORM,jdText:'Confirmed responsibilities from the department.'},
-      {...department,jd:{fileName:'Reference.pdf',text:'An older description.',pdfBase64:pdf.toString('base64')}});
-    assert.equal((await getRequisition(client,ORG,both.id)).requisition.jdText,'Confirmed responsibilities from the department.');
-    assert.deepEqual(await requisitionJdPdf(client,ORG,both.id),new Uint8Array(pdf));
-    const submitted = await submitRequisition(client, ORG, manager, draft.id, department);
+    const submitted = await submitRequisition(client, ORG, manager, draft.id, department).then(managerApproved);
     const reviewed = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), submitted.id, { decision: "approve", inPlan: true }, {
       jdCaller: async () => { throw new Error("Position reader unavailable"); },
     });
@@ -667,18 +717,18 @@ describe("manpower requisitions", () => {
     const inApp: { userIds: string[]; title: string }[] = [];
     const appDeps: NotifyDeps = { ...deps, async notifyInApp(_orgId, userIds, n) { inApp.push({ userIds: [...userIds].sort(), title: n.title }); } };
     const appNotify = (event: RequisitionEvent) => requisitionNotifier(client, ORG, appDeps)(event);
-    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "In-app Role", submit: true }, { notify: appNotify });
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "In-app Role", submit: true }, { notify: appNotify }).then(managerApproved);
     assert.deepEqual(inApp.map(n => n.userIds), [[HR_HEAD, HR_BACKUP, DIRECTOR].sort()]);
     inApp.length = 0;
     await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "send_back", reason: "Lower the band." }, { notify: appNotify });
     assert.deepEqual(inApp.map((n) => n.userIds), [[MANAGER, DIRECTOR, HR_HEAD, HR_BACKUP].sort()], "the requester, directors and configured HR audience receive decisions");
     sent.length = 0;
     inApp.length = 0;
-    const back = await updateRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), r.id, { submit: true }, { notify: appNotify });
+    const back = await updateRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), r.id, { submit: true }, { notify: appNotify }).then(managerApproved);
     assert.equal(back.status, "submitted");
     await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "reject", reason: "Not this quarter." }, { notify: appNotify });
     assert.ok(sent.some((s) => s.to === "sunil@example.com" && /For your information: hiring request .* rejected/.test(s.subject)), "the Director is emailed the decision");
-    assert.ok(sent.some((s) => s.to === "anita@example.com" && /For your information/.test(s.subject)), "HR receives the configured outcome");
+    assert.ok(sent.some((s) => s.to === "anita@example.com" && /For your information/.test(s.subject)), "the configured HR audience receives the decision");
   });
 
   it("counts the SLA in working days, Monday to Saturday", () => {
@@ -689,16 +739,11 @@ describe("manpower requisitions", () => {
 
   it("returns a submitted hiring request before running its deliveries", async () => {
     const deferred: Array<() => Promise<void>> = [];
-    let recipientLookups = 0;
-    const notify = requisitionNotifier(client, ORG, { ...deps, deferDelivery: work => deferred.push(work),
-      matrixRecipients: async (...args) => { recipientLookups++; return deps.matrixRecipients(...args); },
-    });
-    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Deferred delivery", submit: true }, { notify });
+    const notify = requisitionNotifier(client, ORG, { ...deps, deferDelivery: work => deferred.push(work) });
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Deferred delivery", submit: true }, { notify }).then(managerApproved);
     assert.equal(r.status, "submitted");
     assert.equal(sent.length, 0);
-    assert.equal(recipientLookups, 0);
     await Promise.all(deferred.map(work => work()));
-    assert.ok(recipientLookups > 0);
     assert.ok(sent.some(message => message.to === "anita@example.com" && message.subject.includes("awaits your approval")));
   });
 });

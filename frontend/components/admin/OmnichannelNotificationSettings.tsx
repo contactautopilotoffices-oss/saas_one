@@ -841,8 +841,8 @@ const DEFAULT_NOTIFICATION_MATRIX: NotificationMatrix = {
         reimbursement_claim_approved: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
         reimbursement_claim_rejected: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
         reimbursement_claim_paid: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
-        reimbursement_claim_evidence_requested: { channels: { email: true, whatsapp: false, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
-        reimbursement_claim_evidence_provided: { channels: { email: true, whatsapp: false, push: true }, roles: [], user_ids: [], notify_approver: true, notify_requester: false }
+        reimbursement_claim_evidence_requested: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
+        reimbursement_claim_evidence_provided: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: true, notify_requester: false }
     },
     facility_requests: {
         facility_request_created: { channels: { email: true, whatsapp: true, push: true }, roles: ['property_admin', 'mst', 'staff', 'soft_service_staff'], user_ids: [], notify_assignee: true },

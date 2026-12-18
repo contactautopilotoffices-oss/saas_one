@@ -22,6 +22,19 @@ AI suggestions are cached and tied to the original row. Approval rechecks the fi
 - Form account email is retained separately from the candidate's explicit email; it does not become an extra identity key automatically. Birth dates support years before 1990. Application timestamps and original declarations are preserved as source data; no consent-review workflow or Privacy tab is added.
 - Sheet remarks, feedback and notes append to the candidate's existing Remarks history, with source context. Displayed source remarks reuse AI restructuring and preserve their original text. Repeat syncs do not repeat the same note from the same source. Hiring approvals and stage permissions are unchanged; scheduled imports never move pipeline stages or set hiring outcomes from spreadsheet text.
 
+## Sheets upload: any layout, no setup (owner 2026-12-15)
+
+- Fixed rules read the common columns, including internship forms: "Which department…" is the role, "Upload your Resume/CV" is the resume link, a "Rejected" / "Candidate status" column is HR's verdict (sets the status), "Course / Degree" is the education. A form with no separate email question uses its "Email address" as the candidate's email.
+- Columns no rule knows are matched by `candidate_fix` (examples have emails and phone numbers masked). A model match never takes a field another column already fills. The answer is cached per layout (same column names in the same order).
+- A column holding two facts ("Company / Designation", "45000 / 55000") can be split: the model names the separator and the field for each part, and the code cuts every cell (an LPA part meant for monthly take-home goes to annual CTC). HR can change the parts or stop the split in the preview.
+- Every model match is tried on the rows before HR sees it. A match that makes most rows with a value in that column need review is dropped (the column stays a detail) and the preview says so.
+- A workbook's tab with a real candidate header row is read before a tab without one, so a "Summary" tab first no longer hides the candidate list.
+- Role spellings that differ only in capitals or spacing become one role.
+- Role names: an answer equal to an open position takes its exact title; otherwise `candidate_fix` names it from the form's questions ("Marketing" in an internship form becomes "Marketing Intern"), accepted only when it is the answer plus at most two words or an open position sharing a word. HR can rename each role, or set one role for every row, in the preview. Roles with no open position are listed as a warning, not flagged per row.
+- The preview returns its column matches and role names; approval sends them back, so approval never calls a model and imports exactly what the preview showed. What HR approves is remembered for the next sheet with the same layout (from the applied import review).
+- The preview groups problems by kind across all rows. Rows with problems still import; fix a whole kind at once in the sheet's issues box.
+- Candidates list → tick candidates → **Set role** changes the role sourced for on up to 500 at a time (`/api/candidates/bulk`, action `role`), each as an ordinary edit with history.
+
 ## Resumes and private Google files
 
 Google Drive resume links are queued after profile import. The existing library stores and deduplicates their bytes, and the existing reader extracts their details. A linked file is checked against the expected candidate before attachment; contact/name conflicts remain for HR review. Wrong existing owners are never overwritten.

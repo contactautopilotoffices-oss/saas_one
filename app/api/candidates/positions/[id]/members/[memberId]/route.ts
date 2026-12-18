@@ -5,10 +5,9 @@ import { moveMember, removeMember } from "@/backend/lib/candidates/positions";
 import { loadRecruitmentConfig } from "@/backend/lib/candidates/requisitions";
 import { defaultFlowDeps } from "@/backend/lib/candidates/hiring";
 import { runRecruitmentFollowups, startsDecisionFollowup } from "@/backend/lib/candidates/recruitment-followups";
-import { onStageMove } from "@/backend/lib/candidates/screening";
 import { stageNotification } from "@/backend/lib/candidates/outreach-settings";
 import type { StageNotification } from "@/backend/lib/candidates/types";
-import { loadStages } from "@/backend/lib/candidates/stages";
+import { positionStageList } from "@/backend/lib/candidates/pipeline-workflow-store";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionOwner, UUID } from "../../../../_lib/auth";
 
@@ -43,20 +42,13 @@ export async function PATCH(request: Request, { params }: Params) {
         }
       });
     }
-    let screening: Awaited<ReturnType<typeof onStageMove>> = null;
-    try {
-      screening = await onStageMove(auth.admin, auth.orgId, by, id, member);
-    } catch (error) {
-      console.error("[candidates] screening after a move failed", error);
-      screening = { status: "failed", note: "The stage was saved, but screening could not be started. Retry from the Calls tab." };
-    }
     let notification: StageNotification | null = null;
     try {
-      const [list, config] = await Promise.all([loadStages(auth.admin, auth.orgId), loadRecruitmentConfig(auth.admin, auth.orgId)]);
+      const [list, config] = await Promise.all([positionStageList(auth.admin, auth.orgId, id), loadRecruitmentConfig(auth.admin, auth.orgId)]);
       const stage = list.stages.find((s) => s.key === member.stage);
       if (stage) notification = stageNotification(stage, list.source !== "legacy", config.outreach.rejectionEmailTemplateId);
     } catch { /* The stage move is already saved. */ }
-    return NextResponse.json({ member, notification, screening });
+    return NextResponse.json({ member, notification, screening: null });
   } catch (error) {
     return errorResponse(error, "Couldn't move the candidate");
   }

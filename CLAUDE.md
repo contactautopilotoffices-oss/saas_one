@@ -69,7 +69,7 @@ is not finished.
 
 
 It distills *Building Agentic AI* (Sinan Ozdemir, Pearson 2026) — local copy at
-`AI Agents Handbook .pdf` — into 15 binding laws with page citations.
+`AI Agents Handbook .pdf` (archived outside the repo) — into 15 binding laws with page citations.
 
 Two hard requirements:
 

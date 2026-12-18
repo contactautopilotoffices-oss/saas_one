@@ -139,7 +139,7 @@ export default function DashboardLayout({
             {/* The sidebar's icon rail has its own expand button (unified app shell), so no floating one is needed. */}
 
             {/* Main Content */}
-            <div className={`flex-1 flex flex-col min-w-0 pt-[56px] lg:pt-0 ${isSidebarOpen ? 'lg:pl-72' : hasSidebarRail ? 'lg:pl-20' : 'lg:pl-0'} ${containedScroll ? 'lg:min-h-0' : ''} transition-[padding] duration-300 ease-in-out border-l border-slate-300 shadow-[-4px_0_12px_-4px_rgba(0,0,0,0.05)] relative z-10 ${wallpaperActive ? 'bg-transparent crm-chameleon' : 'bg-background'}`}>
+            <div data-shell-content className={`flex-1 flex flex-col min-w-0 pt-[56px] lg:pt-0 ${isSidebarOpen ? 'lg:pl-72' : hasSidebarRail ? 'lg:pl-20' : 'lg:pl-0'} ${containedScroll ? 'lg:min-h-0' : ''} border-l border-slate-300 shadow-[-4px_0_12px_-4px_rgba(0,0,0,0.05)] relative z-10 ${wallpaperActive ? 'bg-transparent crm-chameleon' : 'bg-background'}`}>
                 {/* Context Bar - Hidden on mobile, shown on desktop */}
                 {!hideContextBar && (
                     <div className="hidden lg:block shrink-0">

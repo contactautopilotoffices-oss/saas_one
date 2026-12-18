@@ -317,7 +317,7 @@ export default function TenantVisitorManagement({ propertyId, user, propertyName
                                                 className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 cursor-pointer relative"
                                             >
                                                 <img
-                                                    src={visitor.photo_url}
+                                                    src={maskStorageUrl(visitor.photo_url)}
                                                     alt={visitor.name}
                                                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                                                 />

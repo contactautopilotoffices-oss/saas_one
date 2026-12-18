@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/frontend/utils/supabase/server';
 import { createAdminClient } from '@/frontend/utils/supabase/admin';
 import { EmailService } from '@/backend/services/EmailService';
+import { signStorageUrl } from '@/backend/lib/storage/protectedBuckets';
 
 // GET /api/feedback — List feedback tickets
 export async function GET(request: NextRequest) {
@@ -197,12 +198,17 @@ export async function POST(request: NextRequest) {
         // Send email notification to admins
         const recipientEmails = 'lohitexplores@gmail.com, harshrp2309@gmail.com';
         
-        const attachmentsHtml = insertData.attachments && insertData.attachments.length > 0 
+        // E-mail links cannot use a browser session: stored screenshot links are signed.
+        const attachmentLinks: string[] = insertData.attachments && insertData.attachments.length > 0
+            ? await Promise.all(insertData.attachments.map((att: string) => att.startsWith('data:') ? att : signStorageUrl(att)))
+            : [];
+
+        const attachmentsHtml = attachmentLinks.length > 0
             ? `
             <div style="margin-bottom: 20px;">
-                <div style="font-weight: 700; color: #64748b; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 12px;">Attached Screenshots (${insertData.attachments.length})</div>
+                <div style="font-weight: 700; color: #64748b; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 12px;">Attached Screenshots (${attachmentLinks.length})</div>
                 <div>
-                    ${insertData.attachments.map((att: string, idx: number) => {
+                    ${attachmentLinks.map((att: string, idx: number) => {
                         const isBase64 = att.startsWith('data:image');
                         if (isBase64) {
                             return `<div style="margin-bottom: 12px;"><img src="${att}" alt="Screenshot ${idx + 1}" style="max-width: 100%; max-height: 300px; border-radius: 8px; border: 1px solid #cbd5e1; display: block;" /></div>`;

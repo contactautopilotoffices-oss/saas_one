@@ -34,6 +34,39 @@ export async function assessmentReceipts(db: SupabaseClient, orgId: string, appl
   check(error);
   return (data ?? []) as AssessmentInvite[];
 }
+/** One assessment attempt by this candidate (owner 2026-12-08: results shown in the candidate's Assignments tab). */
+export interface AssessmentResult {
+  id: string; testTitle: string; attemptNo: number; status: string; startedAt: string; endedAt: string | null; terminationReason: string | null;
+  score: number | null; total: number | null; sections: { title: string; score: number; total: number }[]; flags: number;
+}
+
+/**
+ * The candidate's attempts at the organisation's assessments. A candidate opens the shared link and enters their own
+ * email, so attempts are matched on the email address on the candidate record.
+ */
+export async function assessmentResults(db: SupabaseClient, orgId: string, applicationId: string): Promise<AssessmentResult[]> {
+  const record = await getRecord(db, orgId, applicationId);
+  const email = record.email?.trim();
+  if (!email) return [];
+  const { data, error } = await db.from('proctor_attempts')
+    .select('id, test_id, attempt_no, status, started_at, ended_at, termination_reason, score, total, section_scores, ai_flags')
+    .eq('organization_id', orgId).ilike('candidate_email', email.replace(/[\\%_]/g, m => `\\${m}`))
+    .order('started_at', { ascending: false }).limit(50);
+  if (error) { console.error('[candidates] Could not read assessment results', error.code); return []; }
+  const testIds = [...new Set((data ?? []).map(row => row.test_id as string))];
+  const { data: tests } = testIds.length ? await db.from('proctor_tests').select('id, title, sections').eq('organization_id', orgId).in('id', testIds) : { data: [] };
+  return (data ?? []).map(row => {
+    const test = (tests ?? []).find(t => t.id === row.test_id);
+    const titles = new Map(((Array.isArray(test?.sections) ? test.sections : []) as { key?: string; title?: string }[]).map(sec => [sec.key, sec.title]));
+    const scores = (row.section_scores ?? {}) as Record<string, { score: number; total: number }>;
+    return {
+      id: row.id, testTitle: test?.title ?? 'Assessment', attemptNo: row.attempt_no ?? 1, status: row.status, startedAt: row.started_at,
+      endedAt: row.ended_at, terminationReason: row.termination_reason, score: row.score, total: row.total, flags: row.ai_flags ?? 0,
+      sections: Object.entries(scores).map(([key, v]) => ({ title: titles.get(key) || key, score: v.score, total: v.total })),
+    };
+  });
+}
+
 export interface AssessmentSendDeps {
   whatsapp: (input: AiSensyTemplateOptions) => Promise<AiSensySendResult>;
   email: (input: { id: string; connectionId: string; candidateId: string; subject: string; body: string; action: {url: string; label: string} }) => Promise<{ status: string; error?: string | null }>;

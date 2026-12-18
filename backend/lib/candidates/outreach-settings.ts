@@ -103,7 +103,7 @@ export const PLACEHOLDERS = {
   first_name: "The candidate's first name",
   full_name: "The candidate's full name",
   candidate_name: 'The candidate’s name on the approval request',
-  role: "The role (the position's title)",
+  role: "The position designation and department",
   location: "The role's location",
   company: "Your company's name",
   company_profile: "The link to your company profile (Outreach → Automatic)",
@@ -248,12 +248,17 @@ export function stageNotification(stage: StageDef, whatsappSupported: boolean, r
   return whatsapp || emailTemplateId ? { whatsapp, emailTemplateId } : null;
 }
 
+export const APPLICATION_REMINDER_EMAIL: OutreachTemplate = {
+  id: 'email_application_reminder', name: 'Overdue application reminder to HR', channel: 'email',
+  subject: 'Application overdue', body: '{{full_name}} · {{role}}',
+};
 // Previously saved copies of the shipped email text can adopt updates while preserving HR's edits.
 const previousEventCopy = new Map<string, { subject: string; body: string }>([
   ['email_joining_instructions', { subject: 'Joining instructions for {{role}}', body: 'Hello {{first_name}}, please join on {{joining_date}} at {{joining_venue}}. Your contact is {{recruiter_name}}: {{recruiter_contact}}.' }],
   ['email_screening', { subject: 'Screening questions for {{role}}', body: 'Hello {{first_name}}, please complete the screening questions for {{role}}: {{screening_link}}' }],
 ]);
 export const EVENT_TEMPLATES:OutreachTemplate[]=[
+ APPLICATION_REMINDER_EMAIL,
  {id:'wa_prejoining',name:'Pre-joining contact (manual)',channel:'whatsapp',campaign:'hr_candidate_prejoining_v1',params:['first_name','role','joining_date','recruiter_name','recruiter_contact'],body:'Hello {{first_name}}, checking in before you join as {{role}} on {{joining_date}}. Please contact {{recruiter_name}} at {{recruiter_contact}} if you need help.'},
  {id:'email_joining_instructions',name:'Joining instructions (manual)',channel:'email',subject:'Joining instructions for {{role}} at {{company}}',body:'Dear {{first_name}},\n\nWe look forward to welcoming you to {{company}} as {{role}}. Please report to {{joining_venue}} on {{joining_date}}.\n\nIf you have questions before your first day, please contact {{recruiter_name}} at {{recruiter_contact}}.\n\nRegards,\n{{company}} Recruitment Team'},
  {id:'email_screening',name:'Screening questions',channel:'email',subject:'Next step in your application for {{role}}',buttonLabel:'Complete screening questions',body:'Dear {{first_name}},\n\nThank you for your interest in the {{role}} position at {{company}}. Please complete the screening questions so our team can review your application.\n\nRegards,\n{{company}} Recruitment Team'},

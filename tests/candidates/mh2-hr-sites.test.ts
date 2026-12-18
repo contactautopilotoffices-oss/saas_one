@@ -64,7 +64,8 @@ test('HR Head sees a possible duplicate and records the identity decision', asyn
       return user;
     };
     const head = await addUser('hr_head'), manager = await addUser('staff'), hod = await addUser('hod');
-    await addUser('hr'); // an HR Executive exists too; the location's owner is still the HR Head chosen below
+    const hr = await addUser('hr'); // an HR Executive exists too; the location's owner is still the HR Head chosen below
+    const staff = await addUser('staff');
     await db.query('insert into organization_settings(organization_id,recruitment_config) values($1,$2)', [
       org,
       JSON.stringify({ departmentHeads: [{ department: 'Operations', userId: hod }] }),
@@ -104,6 +105,18 @@ test('HR Head sees a possible duplicate and records the identity decision', asyn
       'select mh2_detail($1,$2,$3) v', [org, head, decided.id],
     )).rows[0].v;
     assert.equal(owned.permissions.executive, true, 'and gets the owner’s case actions');
+
+    // Nobody can be given HR Ops, so every HR role does the HR Ops case work (20261208000006):
+    // appointment letter, document review, join and payroll input.
+    const ops = async (user: string) =>
+      (await db.query<{ v: boolean }>('select mh2_ops(i,$2) v from mh2_intakes i where i.case_id=$1', [decided.id, user])).rows[0].v;
+    assert.equal(await ops(head), true, 'HR Head does the HR Ops work');
+    assert.equal(await ops(hr), true, 'an HR Executive does the HR Ops work');
+    assert.equal(await ops(staff), false, 'other roles still do not');
+    const seen = (await db.query<{ v: { permissions: { ops: boolean } } }>(
+      'select mh2_detail($1,$2,$3) v', [org, hr, decided.id],
+    )).rows[0].v;
+    assert.equal(seen.permissions.ops, true, 'so the case shows the HR user the appointment letter and review buttons');
   } finally {
     await db.close();
   }

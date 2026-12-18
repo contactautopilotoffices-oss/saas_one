@@ -7,9 +7,13 @@ export function textHtml(text: string) {
   return text.split(/\r?\n\s*\r?\n/).map(p => `<p>${esc(p).replace(/\r?\n/g, '<br>')}</p>`).join('');
 }
 
-export function workflowCopy(settings: EmailSettings, id: string, values: PlaceholderValues) {
-  const t = settings.templates.find(t => t.channel === 'email' && t.id === id);
-  if (!t) throw new Error(`Recruitment email template ${id} is missing.`);
+/** HR's edited wording for one send (owner 2026-12-09); the saved template is unchanged. */
+export type EmailOverride = { subject?: string; body?: string };
+
+export function workflowCopy(settings: EmailSettings, id: string, values: PlaceholderValues, override?: EmailOverride) {
+  const saved = settings.templates.find(t => t.channel === 'email' && t.id === id);
+  if (!saved) throw new Error(`Recruitment email template ${id} is missing.`);
+  const t = { ...saved, subject: override?.subject ?? saved.subject, body: override?.body ?? saved.body };
   const data = { company: settings.companyName, ...values };
   const subject = fillTemplate(t.subject ?? '', data);
   const body = fillTemplate(t.body, data);
@@ -34,7 +38,7 @@ export function emailLayout(company: string, subject: string, html: string, acti
 
 // Existing event bodies contain server-rendered details and sometimes several personal action links.
 export function workflowEmail(settings: EmailSettings, event: string, subject: string, detailsHtml: string,
-  fallback: EmailAction, values: PlaceholderValues = {}) {
+  fallback: EmailAction, values: PlaceholderValues = {}, override?: EmailOverride) {
   const actions: EmailAction[] = [];
   const details = detailsHtml.replace(/<a\b[^>]*?\bhref="([^"]+)"[^>]*>([^<]*)<\/a>/gi, (tag, href: string, label: string) => {
     const url = href.replace(/&amp;/g, '&');
@@ -44,7 +48,7 @@ export function workflowEmail(settings: EmailSettings, event: string, subject: s
   });
   if (!actions.length) actions.push(fallback);
   const marker = '{{event_details}}';
-  const copy = workflowCopy(settings, `email_${event}`, { ...values, event_subject: subject, event_details: marker, action_link: actions[0].url });
+  const copy = workflowCopy(settings, `email_${event}`, { ...values, event_subject: subject, event_details: marker, action_link: actions[0].url }, override);
   if (copy.buttonLabel) actions[0] = { ...actions[0], label: copy.buttonLabel };
   const body = copy.body.split(marker).map(text => text.trim() ? textHtml(text) : '').join(details)
     + (event === 'loi' && !copy.body.includes(marker) ? details : '');
