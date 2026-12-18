@@ -48,7 +48,7 @@ describe("keyword counts", () => {
     await db.exec("do $$ begin create role service_role; exception when duplicate_object then null; end $$");
     await db.exec(readFileSync("supabase/migrations/20261130000003_recruitment_search_performance.sql", "utf8"));
     await db.exec("alter table candidate_resume_files add column if not exists sourced_role text");
-    await db.exec(readFileSync("supabase/migrations/20261210000002_recruitment_resume_role_search.sql", "utf8"));
+    // The affected deployment has resume_sourced_roles but lacks the earlier role-search columns.
     await db.exec(readFileSync("supabase/migrations/20261214000003_resume_designation_search.sql", "utf8"));
     await db.query("insert into organizations (id) values ($1), ($2)", [ORG, OTHER_ORG]);
     await db.query("insert into auth.users (id) values ($1)", [USER]);
@@ -63,8 +63,27 @@ describe("keyword counts", () => {
     await db.query("update candidates set resume_text = 'Worked as a legal executive in Pune' where id = $1", [resume]);
     await db.query(`update candidates set resume_text = 'Executive, not legal', profile_data = '{"Note": "PROFILE Only"}' where id = $1`, [apart]);
     await db.query("update candidates set blacklisted_at = now(), blacklist_reason = 'did_not_join' where id = $1", [blocked]);
+    await db.exec(`alter table candidates add column if not exists removal_completed_at timestamptz,
+      add column if not exists removed_at timestamptz, add column if not exists do_not_contact_at timestamptz`);
+    const rows = async () => (await db.query("select to_jsonb(r) - 'sourced_roles' - 'search_sourced_roles' as row from candidate_filter_records r order by id")).rows;
+    const original = await rows();
+    const migration = readFileSync("supabase/migrations/20261218000001_candidate_filter_joins.sql", "utf8");
+    await db.exec(migration);
+    await db.exec(migration);
+    assert.deepEqual(await rows(), original);
   });
   after(async () => { await db.close(); });
+
+  it("keeps private profiles out of the optimized view", async () => {
+    await db.exec("begin");
+    try {
+      await db.exec(`update candidates set do_not_contact_at = now() where full_name = 'Asha';
+        update candidates set removed_at = now() where full_name = 'Bilal';
+        update candidates set removal_completed_at = now() where full_name = 'Chitra'`);
+      assert.deepEqual((await db.query("select full_name from candidate_filter_records order by full_name")).rows,
+        [{ full_name: "Dev" }, { full_name: "Esha" }]);
+    } finally { await db.exec("rollback"); }
+  });
 
   it("before the migration, counts a few at a time instead of all at once", async () => {
     const { seen, client: slow } = watched();

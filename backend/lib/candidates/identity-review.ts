@@ -32,6 +32,42 @@ export async function listIdentityReviews(db:SupabaseClient,orgId:string,page=1)
 const Decision=z.object({reviewId:z.uuid(),decision:z.enum(['attach','correct','merge']),targetId:z.uuid().nullable(),
   email:z.string().trim().max(200).email().or(z.literal('')).optional(),phone:z.string().trim().max(40).optional(),alternatePhone:z.string().trim().max(40).optional(),confirm:z.literal(true).optional()});
 
+async function applyMergedResumes(db:SupabaseClient,orgId:string,actorId:string,reviewId:string,target:string) {
+  const saved=await db.from('candidate_identity_reviews').select('resolved_at,resolution,payload,source')
+    .eq('organization_id',orgId).eq('id',reviewId).eq('status','resolved').single();
+  if(saved.error)throw saved.error;
+  const review=saved.data;
+  if(review.resolution?.mergedInto!==target)return;
+  // A merge can close several reviews at once, including one for a replacement upload.
+  const fileIds=new Set<string>();
+  if(['resume','linked_resume'].includes(review.source)){
+    const name=String(review.payload.full_name??'').trim().toLowerCase();
+    const related=await db.from('candidate_identity_reviews').select('id,payload,resolution')
+      .eq('organization_id',orgId).eq('status','resolved').eq('resolved_at',review.resolved_at).in('source',['resume','linked_resume']);
+    if(related.error)throw related.error;
+    for(const row of related.data){
+      if(row.resolution?.mergedInto!==target)continue;
+      if(row.id!==reviewId && (!name || String(row.payload.full_name??'').trim().toLowerCase()!==name))continue;
+      if(z.uuid().safeParse(row.payload._fileId).success)fileIds.add(row.payload._fileId);
+    }
+  }
+  const files=await db.from('candidate_resume_files').select('id,candidate_id,source_candidate_id,match_reason,duplicate_state,mail_review_required,extract_status')
+    .eq('organization_id',orgId).eq('status','ready').is('extraction_confirmed_at',null)
+    .or([`candidate_id.eq.${target}`,...Array.from(fileIds,id=>`id.eq.${id}`)].join(',')).order('created_at',{ascending:false});
+  if(files.error)throw files.error;
+  for(const file of files.data){
+    if(file.mail_review_required || file.duplicate_state==='pending' || file.match_reason==='detached')continue;
+    if(file.source_candidate_id && file.source_candidate_id!==target)continue;
+    if(!file.candidate_id){
+      const at=new Date().toISOString();
+      const link=await db.from('candidate_resume_files').update({candidate_id:target,match_reason:'manual',matched_at:at,updated_at:at})
+        .eq('organization_id',orgId).eq('id',file.id).eq('status','ready').is('candidate_id',null).select('id').single();
+      if(link.error)throw link.error;
+    }else if(file.candidate_id!==target)continue;
+    if(file.extract_status==='done')await confirmExtraction(db,orgId,file.id,actorId,target);
+  }
+}
+
 export async function resolveIdentityReview(db:SupabaseClient,orgId:string,actorId:string,input:unknown) {
   const parsed=Decision.safeParse(input);
   if(!parsed.success)throw new CandidateActionError(400,'Check the profile and corrected contact details.');
@@ -41,7 +77,11 @@ export async function resolveIdentityReview(db:SupabaseClient,orgId:string,actor
   if(found.error)throw found.error;
   if(!found.data)throw new CandidateActionError(404,'Identity review not found.');
   const review=found.data;
-  if(review.status==='resolved')return review.resolution;
+  if(review.status==='resolved'){
+    if(decision.decision==='merge' && decision.confirm && decision.targetId && review.resolution?.mergedInto===decision.targetId)
+      await applyMergedResumes(db,orgId,actorId,decision.reviewId,decision.targetId);
+    return review.resolution;
+  }
   const reviewedIds=await Promise.all((review.candidate_ids as string[]).map(id=>canonicalCandidateId(db,orgId,id)));
   if(decision.targetId && !reviewedIds.includes(decision.targetId))throw new CandidateActionError(400,'Choose a profile from this review.');
   if(decision.decision==='merge') {
@@ -50,6 +90,12 @@ export async function resolveIdentityReview(db:SupabaseClient,orgId:string,actor
     if(result.error)throw new CandidateActionError(409,result.error.message);
     const indexes=await db.rpc('candidate_finalize_identity_indexes',{});if(indexes.error)throw indexes.error;
     await refreshSearchText(db,orgId,[result.data as string]);
+    try {
+      await applyMergedResumes(db,orgId,actorId,decision.reviewId,result.data as string);
+    } catch(error) {
+      console.error('[candidates] could not apply merged resume',error);
+      return {candidateId:result.data as string,resumeNotice:'Profiles merged. Could not apply all resume details. Check the resume library.'};
+    }
     return {candidateId:result.data as string};
   }
   const payload=review.payload as Record<string,unknown>;

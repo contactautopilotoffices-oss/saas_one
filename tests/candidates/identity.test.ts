@@ -8,6 +8,7 @@ import {filterRecords,parseFilters} from '../../backend/lib/candidates/filter-se
 import {listIdentityReviews,resolveIdentityReview} from '../../backend/lib/candidates/identity-review';
 import {CandidateIdentityReview,saveCandidateIdentity} from '../../backend/lib/candidates/identity';
 import {attachCandidateResume} from '../../backend/lib/candidates/attach-resume';
+import {processResumeExtraction} from '../../backend/lib/candidates/resume-extract';
 import {listActions} from '../../backend/lib/candidates/actions';
 import type {ResumeStorage} from '../../backend/lib/candidates/resumes';
 import {freshDb} from './db-stub';
@@ -66,6 +67,49 @@ it('keeps cross-contact and mismatched-name identities in HR review without over
   }finally{await db.close();}
 });
 
+it('applies the replacement PDF closed by the same merge without re-opening a name conflict',async()=>{
+  const {db,client}=await fixture();try{
+    await db.exec(readFileSync('supabase/migrations/20261216000005_candidate_profile_text_cache.sql','utf8'));
+    await db.exec(readFileSync('supabase/migrations/20261218000003_candidate_merge_profile_text.sql','utf8'));
+    const keep=(await createRecord(client,org,user,{fullName:'Asha',email:'asha@example.test',location:'Mumbai'})).record.candidateId;
+    const donor=(await createRecord(client,org,user,{fullName:'Ashwini',phone:'9876543210'})).record.candidateId;
+    const details={fullName:'Ashwini Rao',currentCompany:'HQ',currentDesignation:'Manager',location:'Pune',
+      totalExperienceMonths:120,industry:'Facilities',skills:['Excel'],education:{ug:'BA',pg:null,ppg:null,institute:null},
+      pastCompanies:[],preferredLocations:[],summary:'Operations'};
+    const pdf=await db.query<{id:string}>(`insert into candidate_resume_files
+      (organization_id,sha256,file_name,file_type,file_size,storage_path,status,text_status,extract_status,extracted,extract_error)
+      values ($1,repeat('a',64),'new.pdf','application/pdf',100,'new','ready','ready','done',$2,'Identity review') returning id`,[org,JSON.stringify(details)]);
+    const file=pdf.rows[0].id;
+    const review=await db.query<{id:string}>(`insert into candidate_identity_reviews(organization_id,source,source_ref,payload,candidate_ids,reason)
+      values ($1,'resume','old',$2,array[$3::uuid,$4::uuid],'contact conflict'),
+             ($1,'resume',$5,$6,array[$3::uuid],'name conflict') returning id`,
+      [org,JSON.stringify({full_name:'Ashwini Rao',_fileId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}),keep,donor,file,JSON.stringify({full_name:'ASHWINI RAO',_fileId:file})]);
+    const decision={reviewId:review.rows[0].id,decision:'merge',targetId:keep,confirm:true};
+    const result=await resolveIdentityReview(client,org,user,decision);
+    assert.equal(result.resumeNotice,undefined);
+    const saved=async()=> (await db.query<{candidate_id:string|null;extraction_confirmed_at:Date|null;extract_error:string|null}>(
+      'select candidate_id,extraction_confirmed_at,extract_error from candidate_resume_files where id=$1',[file])).rows[0];
+    const first=await saved();
+    assert.equal(first.candidate_id,keep);
+    assert.ok(first.extraction_confirmed_at);
+    assert.equal(first.extract_error,null);
+    assert.deepEqual((await db.query('select full_name,location,current_designation,total_exp_months,skills from candidates where id=$1',[keep])).rows,
+      [{full_name:'Asha',location:'Mumbai',current_designation:'Manager',total_exp_months:120,skills:['Excel']}]);
+    assert.equal((await listIdentityReviews(client,org)).total,0);
+    await resolveIdentityReview(client,org,user,decision);
+    assert.deepEqual(await saved(),first);
+    await db.exec(readFileSync('supabase/migrations/20261217000001_resume_refresh_profile.sql','utf8'));
+    await db.query("update candidate_resume_files set resume_text='Updated CV',extract_status='pending',extraction_confirmed_at=null where id=$1",[file]);
+    const reread=await processResumeExtraction(client,org,{caller:async()=>({
+      text:JSON.stringify({...details,skills:['HVAC']}),model:'test',usage:{input:10,output:5},
+    })});
+    assert.equal(reread.done,1);
+    assert.equal((await saved()).candidate_id,keep);
+    assert.equal((await listIdentityReviews(client,org)).total,0);
+    assert.deepEqual((await db.query('select skills from candidates where id=$1',[keep])).rows,[{skills:['Excel','HVAC']}]);
+  }finally{await db.close();}
+});
+
 it('seeds legacy duplicate reviews and merges confirmed profiles without deleting immutable history',async()=>{
   const {db,client}=await fixture(true);try{
     await db.exec('drop index candidates_unique_phone');
@@ -75,11 +119,21 @@ it('seeds legacy duplicate reviews and merges confirmed profiles without deletin
     for(const person of rows){await db.query("insert into candidate_applications(organization_id,candidate_id,role) values ($1,$2,'Designer')",[org,person.id]);await db.query("insert into candidate_actions(organization_id,candidate_id,action,remark) values ($1,$2,'remark','Keep this history')",[org,person.id]);}
     for(const person of rows)await db.query("insert into candidate_outreach(organization_id,candidate_id,kind,phone,campaign,status) values($1,$2,'shortlisted','919876543210','existing-template','sent')",[org,person.id]);
     await db.exec(migration);await db.exec(migration);
+    for (const name of ['20261129000016_candidate_enrichment', '20261216000005_candidate_profile_text_cache',
+      '20261218000003_candidate_merge_profile_text']) {
+      await db.exec(readFileSync(`supabase/migrations/${name}.sql`, 'utf8'));
+    }
+    for (const person of rows) await db.query(`insert into candidate_profile_values
+      (organization_id,candidate_id,field,value,source,source_ref,value_hash,state)
+      values ($1,$2,'location',to_jsonb($2::uuid),'resume',$2::uuid::text,'test','accepted')`, [org,person.id]);
     const review=(await listIdentityReviews(client,org)).reviews.find(r=>r.payload.contactKind==='phone')!;assert.ok(review);
     await resolveIdentityReview(client,org,user,{reviewId:review.id,decision:'merge',targetId:rows[0].id,confirm:true});
     const overlapping=(await listIdentityReviews(client,org)).reviews[0];assert.ok(overlapping.candidate_ids.includes(rows[0].id));
     await resolveIdentityReview(client,org,user,{reviewId:overlapping.id,decision:'merge',targetId:rows[0].id,confirm:true});
     assert.equal((await listRecords(client,org,{distinctCandidates:true})).total,1);
+    const cache = await db.query<{candidate_id:string;body:string}>('select candidate_id,body from candidate_profile_text');
+    assert.deepEqual(cache.rows.map(r=>r.candidate_id), [rows[0].id]);
+    for (const person of rows) assert.ok(cache.rows[0].body.includes(person.id));
     assert.equal((await listActions(client,org,rows[0].id)).filter(r=>r.remark==='Keep this history').length,3);
     assert.equal((await db.query<{n:number}>('select count(*)::int n from candidates')).rows[0].n,3,'original rows remain as history anchors');
     assert.equal((await db.query<{n:number}>('select count(*)::int n from candidate_applications where candidate_id=$1',[rows[0].id])).rows[0].n,3);

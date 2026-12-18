@@ -212,7 +212,7 @@ interface FileRow {
 
 const CANDIDATE_COLUMNS =
   "id, identity_locked_fields, current_organization, current_designation, location, total_exp_months, industry, ug_qualification, pg_qualification, " +
-  "ppg_qualification, institute, education_type, degree_year, preferred_locations, career_break, defence_background, skills, past_companies";
+  "ppg_qualification, institute, education_type, degree_year, preferred_locations, career_break, defence_background, skills, past_companies, resume_summary";
 
 const unique = (values: string[]) => [...new Map(values.map((v) => [v.toLowerCase(), v])).values()];
 const isoDay = (value: string | Date | null) => {
@@ -229,7 +229,7 @@ export async function applyExtraction(
   orgId: string,
   file: FileRow,
   data: ExtractedResume,
-  opts: { overwrite?: boolean } = {},
+  opts: { overwrite?: boolean; reviewedCandidateId?: string } = {},
 ): Promise<{ candidateId: string; created: boolean; filled: string[] }> {
   let candidateId = file.candidate_id;
   let created = false;
@@ -253,9 +253,12 @@ export async function applyExtraction(
     if (error) throw error;
   }
 
-  await saveCandidateIdentity(client,orgId,{...(data.fullName?{full_name:data.fullName}:{}),_emails:file.emails??[],_phones:file.phones??[],_fileId:file.id},
-    {actor:file.uploaded_by,source:'resume',reference:file.id,candidateId});
-  const { data: row, error } = await client.from("candidates").select(CANDIDATE_COLUMNS).eq("organization_id", orgId).eq("id", candidateId).is("removed_at", null).maybeSingle();
+  // Re-matching a confirmed merge would reopen the same name conflict.
+  if (candidateId !== opts.reviewedCandidateId) {
+    await saveCandidateIdentity(client,orgId,{...(data.fullName?{full_name:data.fullName}:{}),_emails:file.emails??[],_phones:file.phones??[],_fileId:file.id},
+      {actor:file.uploaded_by,source:'resume',reference:file.id,candidateId});
+  }
+  const { data: row, error } = await client.from("candidates").select(CANDIDATE_COLUMNS).eq("organization_id", orgId).eq("id", candidateId).is("removed_at", null).is("merged_into", null).maybeSingle();
   if (error) throw error;
   if (!row) throw new Error("the candidate no longer exists");
   const current = row as unknown as Record<string, unknown>;
@@ -289,7 +292,7 @@ export async function applyExtraction(
     patch.skills = skills;
     filled.push("skills");
   }
-  if (data.summary) patch.resume_summary = data.summary;
+  if (data.summary && (!opts.reviewedCandidateId || !current.resume_summary)) patch.resume_summary = data.summary;
   if (file.resume_text) patch.resume_text = file.resume_text.slice(0, CANDIDATE_RESUME_TEXT_CHARS);
   // Owner 2026-11-11: what the reader left empty is worked out from the employers listed, and marked as such.
   const worked = workedOut({ ...current, ...patch });
@@ -309,25 +312,16 @@ export async function applyExtraction(
   return { candidateId, created, filled };
 }
 
-/**
- * Owner 2026-12-17: whether this file was uploaded with "Update resume", so its details refresh the profile. Read on
- * its own so a database without migration 20261217000001 still reads resumes (as before: fill empty fields only).
- */
-async function refreshesProfile(client: SupabaseClient, orgId: string, id: string): Promise<boolean> {
-  const { data, error } = await client.from(TABLE).select("refresh_profile").eq("organization_id", orgId).eq("id", id).maybeSingle();
-  if (error) return false;
-  return (data as { refresh_profile?: boolean } | null)?.refresh_profile === true;
-}
-
 /** The empty ones of designation, company and total experience that the person's listed employers can fill. */
 function workedOut(person: Record<string, unknown>, now: Date = new Date()): { patch: Record<string, unknown>; fields: InferableField[] } {
-  const empty = (value: unknown) => value === null || value === undefined || value === "";
+  const empty = (key: string) => !(person.identity_locked_fields as string[] | undefined)?.includes(key) &&
+    (person[key] === null || person[key] === undefined || person[key] === "");
   const from = inferFromEmployers(person.past_companies as PastCompany[] | null, now);
   const patch: Record<string, unknown> = {};
   const fields: InferableField[] = [];
-  if (empty(person.current_designation) && from.designation) { patch.current_designation = from.designation; fields.push("currentDesignation"); }
-  if (empty(person.current_organization) && from.company) { patch.current_organization = from.company; fields.push("currentOrganization"); }
-  if (empty(person.total_exp_months) && from.totalMonths !== null) { patch.total_exp_months = from.totalMonths; fields.push("totalExpMonths"); }
+  if (empty("current_designation") && from.designation) { patch.current_designation = from.designation; fields.push("currentDesignation"); }
+  if (empty("current_organization") && from.company) { patch.current_organization = from.company; fields.push("currentOrganization"); }
+  if (empty("total_exp_months") && from.totalMonths !== null) { patch.total_exp_months = from.totalMonths; fields.push("totalExpMonths"); }
   return { patch, fields };
 }
 
@@ -342,7 +336,7 @@ const INFER_BATCH = 200;
 export async function inferMissingDetails(client: SupabaseClient, orgId?: string, now: Date = new Date()): Promise<number> {
   let query = client
     .from("candidates")
-    .select("id, organization_id, current_designation, current_organization, total_exp_months, past_companies")
+    .select("id, organization_id, current_designation, current_organization, total_exp_months, past_companies, identity_locked_fields")
     .not("resume_summary", "is", null)
     .or("current_designation.is.null,current_organization.is.null,total_exp_months.is.null")
     .order("id")
@@ -518,14 +512,27 @@ async function extractOne(client: SupabaseClient, orgId: string, row: FileRow, c
   }
   try {
     if (await resumeReadingStopped(client, orgId, row.id)) return;
-    if(row.source_candidate_id){
+    // A merge may have finished while the model was reading the file.
+    const link = await client.from(TABLE).select("candidate_id, match_reason, refresh_profile")
+      .eq("organization_id", orgId).eq("id", row.id).maybeSingle();
+    if (link.error && !["42703", "PGRST204"].includes(link.error.code)) throw link.error;
+    if (link.data) row.candidate_id = link.data.candidate_id;
+    let reviewedCandidateId: string | undefined;
+    if (row.candidate_id && link.data?.match_reason === "manual") {
+      const resolved = await client.from("candidate_identity_reviews").select("resolution")
+        .eq("organization_id", orgId).eq("source", "resume").eq("source_ref", row.id)
+        .eq("status", "resolved").order("resolved_at", {ascending:false}).limit(1).maybeSingle();
+      if (resolved.error) throw resolved.error;
+      if (resolved.data?.resolution?.mergedInto === row.candidate_id) reviewedCandidateId = row.candidate_id;
+    }
+    if(row.source_candidate_id && !reviewedCandidateId){
       const identity=await saveCandidateIdentity(client,orgId,{...(reply.data.fullName?{full_name:reply.data.fullName}:{}),_emails:row.emails??[],_phones:row.phones??[],_fileId:row.id},
         {actor:row.uploaded_by,source:'resume',reference:row.id,candidateId:row.source_candidate_id});
       const linked=await client.from(TABLE).update({candidate_id:identity.candidateId,source_candidate_id:null,match_reason:'manual',matched_at:at()}).eq('organization_id',orgId).eq('id',row.id);if(linked.error)throw linked.error;
       row.candidate_id=identity.candidateId;
     }
     const applied = (row.duplicate_state === "pending" || row.mail_review_required) ? { created: false, filled: [] }
-      : await applyExtraction(client, orgId, row, reply.data, { overwrite: await refreshesProfile(client, orgId, row.id) });
+      : await applyExtraction(client, orgId, row, reply.data, { overwrite: !reviewedCandidateId && link.data?.refresh_profile === true, reviewedCandidateId });
     const saved = await update({
       extract_status: "done", extract_error: null, extracted: reply.data, extract_model: reply.model, extracted_at: at(),
       extraction_confirmed_at: (row.duplicate_state === "pending" || row.mail_review_required) ? null : at(),
@@ -595,7 +602,7 @@ export async function refreshProfileFromResume(client: SupabaseClient, orgId: st
   return true;
 }
 
-export async function confirmExtraction(client:SupabaseClient,orgId:string,id:string,userId:string){
+export async function confirmExtraction(client:SupabaseClient,orgId:string,id:string,userId:string,reviewedCandidateId?:string){
   const {data,error}=await client.from(TABLE).select('*').eq('organization_id',orgId).eq('id',id).eq('extract_status','done').maybeSingle();
   if(error || !data?.extracted) throw new Error('Parsed resume details are not available yet.');
   if(data.extraction_confirmed_at) return;
@@ -603,8 +610,19 @@ export async function confirmExtraction(client:SupabaseClient,orgId:string,id:st
   if(data.duplicate_state==='pending') throw new CandidateActionError(409,'Resolve the duplicate review before confirming these details.');
   const parsed=Reply.safeParse(data.extracted);if(!parsed.success)throw new CandidateActionError(400,'Stored parsed details are invalid. Read the resume again.');
   const at=new Date().toISOString();
-  const claim=await client.from(TABLE).update({extraction_confirmed_at:at}).eq('organization_id',orgId).eq('id',id).is('extraction_confirmed_at',null).select('id').maybeSingle();
+  let query=client.from(TABLE).update({extraction_confirmed_at:at}).eq('organization_id',orgId).eq('id',id).is('extraction_confirmed_at',null);
+  if (reviewedCandidateId) {
+    if (data.candidate_id !== reviewedCandidateId) throw new CandidateActionError(409,'The resume link changed during review.');
+    query=query.eq('candidate_id',reviewedCandidateId).eq('status','ready');
+  }
+  const claim=await query.select('id').maybeSingle();
   if(claim.error)throw claim.error;if(!claim.data)throw new CandidateActionError(409,'These details are already being confirmed.');
-  try{await applyExtraction(client,orgId,{...data,uploaded_by:userId} as FileRow,parsed.data,{overwrite:data.refresh_profile===true});}
+  try{
+    await applyExtraction(client,orgId,{...data,uploaded_by:userId} as FileRow,parsed.data,{overwrite:!reviewedCandidateId && data.refresh_profile===true,reviewedCandidateId});
+    if(reviewedCandidateId && data.extract_error){
+      const cleared=await client.from(TABLE).update({extract_error:null}).eq('organization_id',orgId).eq('id',id).eq('extraction_confirmed_at',at);
+      if(cleared.error)throw cleared.error;
+    }
+  }
   catch(error){await client.from(TABLE).update({extraction_confirmed_at:null}).eq('organization_id',orgId).eq('id',id).eq('extraction_confirmed_at',at);throw error;}
 }

@@ -212,9 +212,33 @@ describe("resume files against the real schema", () => {
     assert.deepEqual(s.linked, 0, "nothing has been read yet");
     assert.ok(s.devices.every((d) => typeof d.lastUploadedAt === "string"), "each laptop knows when it last uploaded");
     assert.equal(s.textPending, 5);
+    assert.equal((await resumeSummary(client, ORG, USER_INFO)).uploader, "hr");
     assert.deepEqual(await resumeSummary(client, "00000000-0000-0000-0000-00000000000c"), {
       total: 0, totalBytes: 0, devices: [], oldest: null, newest: null, linked: 0, unlinked: 0, textPending: 0, scanPending: 0, unreadable: 0, rejected: 0, other: 0, extractPending: 0,
     });
+  });
+
+  it("fetches totals, devices and uploader in one call even beyond the 50-device display limit", async () => {
+    await db.exec("begin");
+    try {
+      await db.query("insert into public.users(id, full_name) values ($1, '  Priya   Sharma ')", [USER]);
+      await db.query(`insert into candidate_resume_files
+        (organization_id, sha256, file_name, file_type, file_size, storage_path, status, device_label, created_at)
+        select $1, md5(n::text)||md5(n::text), 'CV.pdf', 'application/pdf', 100, n::text, 'ready', 'Device '||n,
+          '2026-01-01T00:00:00Z' from generate_series(1, 51) n`, [ORG]);
+      let calls = 0;
+      const watched = { rpc: (name: string, args: Record<string, unknown>) => {
+        calls++;
+        return client.rpc(name, args);
+      } } as unknown as SupabaseClient;
+      const summary = await resumeSummary(watched, ORG, USER_INFO);
+      assert.equal(calls, 1);
+      assert.equal(summary.uploader, "Priya Sharma");
+      assert.equal(summary.devices.length, 50);
+      assert.equal(summary.devices[0].lastUploadedAt, "2026-01-01T00:00:00.000Z");
+      assert.equal(summary.total, 56);
+      assert.equal(summary.unlinked, 56);
+    } finally { await db.exec("rollback"); }
   });
 
   it("links: only files of this organisation that are ready; one link names the download", async () => {
