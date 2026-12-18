@@ -610,7 +610,7 @@ export async function POST(request: Request) {
                     .eq('id', targetUserId);
 
                 if (targetOrgId) {
-                    if (['org_super_admin', 'hr', 'hr_head'].includes(role)) {
+                    if (['org_super_admin', 'hr', 'hr_head', 'legal'].includes(role)) {
                         await supabaseAdmin
                             .from('organization_memberships')
                             .upsert({ organization_id: targetOrgId, user_id: targetUserId, role }, { onConflict: 'organization_id,user_id' });

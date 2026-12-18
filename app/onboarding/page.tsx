@@ -33,10 +33,11 @@ const AVAILABLE_ROLES = [
     { id: 'bd_admin', label: 'BD Admin', desc: 'Manage all leads, team & CRM settings', icon: '🎯' },
     { id: 'it', label: 'IT', desc: 'IT support, hardware & asset management', icon: '💻' },
     { id: 'design', label: 'Design', desc: 'Design team workspace & shared files', icon: '🎨' },
+    { id: 'legal', label: 'Legal', desc: 'Legal team workspace & meetings', icon: '⚖️' },
 ];
 
 // Roles that join the organization directly, without a property step.
-const ORG_ONLY_ROLES = ['accounts', 'it', 'design'];
+const ORG_ONLY_ROLES = ['accounts', 'it', 'design', 'legal'];
 
 const SKILL_OPTIONS: Record<string, { code: string; label: string; icon: any }[]> = {
     mst: [

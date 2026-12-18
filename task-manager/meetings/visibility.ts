@@ -8,11 +8,12 @@
  *   procurement  the Procurement dashboard     (roles 'procurement', 'purchase_manager', 'purchase_executive') (owner 2026-11-04)
  *   design       the Design console            (role 'design') (owner 2026-11-04)
  *   operations   the Ops Super Admin dashboard (role 'ops_super_admin') (owner 2026-11-04)
+ *   legal        the Legal console             (role 'legal') (owner 2026-12-18)
  * Inside a space every meeting is shared with everyone in it, except a confidential one (its creator only).
  */
 
-export type MeetingSpace = 'tech' | 'hr' | 'admin' | 'procurement' | 'design' | 'operations';
-export const MEETING_SPACES: readonly MeetingSpace[] = ['tech', 'hr', 'admin', 'procurement', 'design', 'operations'];
+export type MeetingSpace = 'tech' | 'hr' | 'admin' | 'procurement' | 'design' | 'operations' | 'legal';
+export const MEETING_SPACES: readonly MeetingSpace[] = ['tech', 'hr', 'admin', 'procurement', 'design', 'operations', 'legal'];
 
 const ROLE_SPACE: Record<string, MeetingSpace> = {
     tech: 'tech',
@@ -20,6 +21,7 @@ const ROLE_SPACE: Record<string, MeetingSpace> = {
     org_super_admin: 'admin',
     procurement: 'procurement', purchase_manager: 'procurement', purchase_executive: 'procurement',
     design: 'design',
+    legal: 'legal',
     ops_super_admin: 'operations',
 };
 
@@ -46,6 +48,6 @@ export function spacesForMemberships(orgRoles: Array<string | null | undefined>,
 export const isMeetingSpace = (v: unknown): v is MeetingSpace => typeof v === 'string' && (MEETING_SPACES as readonly string[]).includes(v);
 
 /** How someone who is not in the Task Manager is shown when they send tasks "as me". */
-export const SPACE_DEPARTMENT: Record<MeetingSpace, string> = { tech: 'Tech', hr: 'HR', admin: 'Management', procurement: 'Procurement', design: 'Design', operations: 'Operations' };
+export const SPACE_DEPARTMENT: Record<MeetingSpace, string> = { tech: 'Tech', hr: 'HR', admin: 'Management', procurement: 'Procurement', design: 'Design', operations: 'Operations', legal: 'Legal' };
 
 export const canSee = (m: { confidential: boolean; created_by: string }, userId: string) => !m.confidential || m.created_by === userId;

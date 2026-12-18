@@ -94,7 +94,7 @@ export async function call<T = Record<string, unknown>>(url: string, body?: Reco
 }
 
 /** Owner 2026-10-29: which dashboard the Meeting Assistant is in — each has its own meetings */
-export type MeetingSpace = 'tech' | 'hr' | 'admin' | 'procurement' | 'design' | 'operations';
+export type MeetingSpace = 'tech' | 'hr' | 'admin' | 'procurement' | 'design' | 'operations' | 'legal';
 export const meetingsUrl = (space: MeetingSpace, cursor?: string | null) => `/api/task-manager/meetings?space=${space}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
 export const meetingUrl = (id: string, space: MeetingSpace) => `/api/task-manager/meetings/${encodeURIComponent(id)}?space=${space}`;
 export const meetingsAskUrl = (space: MeetingSpace) => `/api/task-manager/meetings/ask?space=${space}`;

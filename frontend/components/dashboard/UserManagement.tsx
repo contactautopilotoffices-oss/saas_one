@@ -161,6 +161,7 @@ const UserManagement = ({ orgId }: { orgId: string }) => {
                                             <option value="org_super_admin">Super Admin</option>
                                             <option value="hr_head">HR Head</option>
                                             <option value="hr">HR Executive</option>
+                                            <option value="legal">Legal</option>
                                             <option value="property_admin">Property Admin</option>
                                             <option value="staff">Staff</option>
                                             <option value="tenant">Client</option>

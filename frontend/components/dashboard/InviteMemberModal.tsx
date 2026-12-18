@@ -29,7 +29,7 @@ const AddMemberModal = ({ isOpen, onClose, orgId, orgName, properties, fixedProp
     const [superTenantPropertyIds, setSuperTenantPropertyIds] = useState<string[]>([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const isOrgWideRole = ['org_super_admin', 'ops_super_admin', 'super_tenant', 'procurement', 'accounts', 'hr', 'hr_head', 'tech', 'it', 'design', 'bd_rep', 'bd_admin'].includes(role);
+    const isOrgWideRole = ['org_super_admin', 'ops_super_admin', 'super_tenant', 'procurement', 'accounts', 'hr', 'hr_head', 'tech', 'it', 'design', 'legal', 'bd_rep', 'bd_admin'].includes(role);
 
     const SKILL_OPTIONS: Record<string, { code: string; label: string; icon: any }[]> = {
         mst: [
@@ -270,6 +270,7 @@ const AddMemberModal = ({ isOpen, onClose, orgId, orgName, properties, fixedProp
                                             <optgroup label="IT & Design">
                                                 <option value="it">IT</option>
                                                 <option value="design">Design</option>
+                                                <option value="legal">Legal</option>
                                             </optgroup>
                                         )}
 
