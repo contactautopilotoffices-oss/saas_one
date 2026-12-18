@@ -6,6 +6,8 @@ import { Button } from '@/frontend/components/ui/button';
 import ProofUpload from './ProofUpload';
 import ExpenseForm from './ExpenseForm';
 import ExpenseTable from './ExpenseTable';
+import ExpenseFilters from './ExpenseFilters';
+import { NO_EXPENSE_FILTERS, filterExpenses } from '@/frontend/lib/pettyCash/expenseFilters';
 import ReassignmentFields from './ReassignmentFields';
 import PersonIdentity, { PETTY_CASH_IDENTITY_ENDPOINT } from '@/frontend/components/shared/PersonIdentity';
 import { departmentNames, isDirectApproval, routingSource, pcFetch, pcJson, pettyCashDate, pettyCashStampDate, pettyCashToday, type Context, type Detail, type Upload, type Expense } from './workflowTypes';
@@ -57,6 +59,7 @@ export default function WorkflowRequestDetail({
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
     const [requestModeFilter, setRequestModeFilter] = useState<'all' | 'Operation' | 'Client'>('all');
+    const [expenseFilters, setExpenseFilters] = useState(NO_EXPENSE_FILTERS);
     const [legacyAmounts, setLegacyAmounts] = useState<Record<string, string>>({});
     const [action, setAction] = useState(initialAction || '');
     const [proofs, setProofs] = useState<Upload[]>([]);
@@ -957,13 +960,18 @@ export default function WorkflowRequestDetail({
                         const reqExpenses = (detail.expenses || []).filter(e => e.review_status !== 'withdrawn');
                         const opTotal = reqExpenses.filter(e => (e.spend_mode || 'Operation') === 'Operation').reduce((s, e) => s + Number(e.amount || 0), 0);
                         const clientTotal = reqExpenses.filter(e => e.spend_mode === 'Client').reduce((s, e) => s + Number(e.amount || 0), 0);
-                        const filtered = reqExpenses.filter(e => requestModeFilter === 'all' || (e.spend_mode || 'Operation') === requestModeFilter);
-                        const exportReadyExpenses = filtered.map(entry => ({
+                        const allExpenses = reqExpenses.map(entry => ({
                             ...entry,
                             request: entry.request || (r?.request_no ? { id: r.id, request_no: r.request_no } : null),
                             property: entry.property || (r?.property?.name ? { id: r.property_id, name: r.property.name } : null),
                             documents: entry.documents && entry.documents.length > 0 ? entry.documents : (detail.documents || []).filter(d => d.expense_id === entry.id)
                         }));
+                        // What the table shows and the CSV / Excel buttons export.
+                        const exportReadyExpenses = filterExpenses(
+                            allExpenses.filter(e => requestModeFilter === 'all' || (e.spend_mode || 'Operation') === requestModeFilter),
+                            expenseFilters
+                        );
+                        const expensesNarrowed = requestModeFilter !== 'all' || Object.values(expenseFilters).some(Boolean);
                         return (
                             <section className="pc-panel p-5 space-y-3">
                                 <div className="flex flex-wrap justify-between items-center gap-3">
@@ -1041,7 +1049,20 @@ export default function WorkflowRequestDetail({
                                     )}
                                 </div>
 
-                                <ExpenseTable
+                                {reqExpenses.length > 0 && (
+                                    <ExpenseFilters
+                                        expenses={allExpenses}
+                                        shown={exportReadyExpenses}
+                                        value={expenseFilters}
+                                        narrowed={expensesNarrowed}
+                                        onChange={setExpenseFilters}
+                                        onClear={() => { setExpenseFilters(NO_EXPENSE_FILTERS); setRequestModeFilter('all'); }}
+                                    />
+                                )}
+
+                                {expensesNarrowed && reqExpenses.length > 0 && !exportReadyExpenses.length ? (
+                                    <p className="p-6 text-sm text-center text-slate-500 dark:text-slate-400">No expenses match these filters.</p>
+                                ) : <ExpenseTable
                                     org={context.organization_id}
                                     showRequest={false}
                                     busy={busy}
@@ -1094,7 +1115,7 @@ export default function WorkflowRequestDetail({
                                     setBusy(false);
                                 }
                             } : undefined}
-                        />
+                        />}
 
                         {/* Standalone Request Documents / Advance attachments */}
                         {detail.documents.filter(d => !d.expense_id).length > 0 && (
