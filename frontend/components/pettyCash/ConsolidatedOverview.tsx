@@ -160,7 +160,7 @@ export default function ConsolidatedOverview({
     const [actor, setActor] = useState('');
     const [requester, setRequester] = useState('');
     const [page, setPage] = useState(1);
-    const [breakdownTab, setBreakdownTab] = useState<'property' | 'requester'>('property');
+    const [breakdownTab, setBreakdownTab] = useState<'property' | 'requester'>('requester');
     const [analyzedProperty, setAnalyzedProperty] = useState<string>('');
     const [analyzedRequester, setAnalyzedRequester] = useState<string>('');
 
@@ -340,6 +340,16 @@ export default function ConsolidatedOverview({
     const filtered = useMemo(() => (money ? scoped.filter(row => Number(row[money] || 0) > 0) : scoped), [scoped, money]);
     const properties = useMemo(() => overviewGroups(filtered, 'property'), [filtered]);
     const requesters = useMemo(() => overviewGroups(filtered, 'requester'), [filtered]);
+    // One row per person across all their requests, whoever holds the most cash first.
+    const people = useMemo(() => {
+        const cents = (value: number) => Math.round(value * 100);
+        const rows = requesters
+            .map(person => ({ ...person, returned: (cents(person.paid) - cents(person.spent) - cents(person.balance)) / 100 }))
+            .sort((a, b) => b.balance - a.balance || b.paid - a.paid || a.name.localeCompare(b.name));
+        const sum = (key: 'requests' | 'paid' | 'spent' | 'returned' | 'balance') => rows.reduce((total, person) => total + cents(person[key]), 0) / 100;
+        return { rows, total: { requests: sum('requests'), paid: sum('paid'), spent: sum('spent'), returned: sum('returned'), balance: sum('balance') } };
+    }, [requesters]);
+    const showReturned = people.rows.some(person => person.returned !== 0);
 
     const clearFilters = () => {
         setSearch('');
@@ -405,6 +415,13 @@ export default function ConsolidatedOverview({
         if (money !== key) document.getElementById('pc-requests-ledger')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
 
+    const showPeople = () => {
+        setBreakdownTab('requester');
+        setAnalyzedProperty('');
+        setAnalyzedRequester('');
+        document.getElementById('pc-cash-breakdown')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+
     const dateError = Boolean(from && to && from > to);
     const pages = Math.max(1, Math.ceil(filtered.length / 50));
     const currentPage = Math.min(page, pages);
@@ -447,6 +464,9 @@ export default function ConsolidatedOverview({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
+                    <Button variant="solid" size="sm" className="rounded-xl font-bold gap-1.5" disabled={loading} onClick={showPeople}>
+                        <User size={14} /> Cash by person
+                    </Button>
                     <div className="pc-panel pc-tile !py-3 min-w-40">
                         <p className="pc-tile-l flex items-center gap-1.5"><Wallet className="w-3.5 h-3.5" />Disbursed Float</p>
                         <p className="pc-tile-v !text-[22px]">{loading ? '…' : inr(totals.paid)}</p>
@@ -1051,14 +1071,14 @@ export default function ConsolidatedOverview({
             </div>
 
             {/* Comparative & Target Analysis: By Property or By Person */}
-            <div className="p-6 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm space-y-4">
+            <div id="pc-cash-breakdown" className="scroll-mt-4 p-6 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm space-y-4">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                     <div>
                         <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
                             Comparative & Targeted Breakdown
                         </span>
                         <h3 className="text-base font-black text-slate-900 dark:text-white mt-0.5">
-                            Float & Spend Distribution
+                            {breakdownTab === 'requester' ? 'Cash with each person' : 'Float & Spend Distribution'}
                         </h3>
                     </div>
 
@@ -1415,85 +1435,73 @@ export default function ConsolidatedOverview({
                             );
                         })()
                     ) : (
-                        /* Side-by-side Comparative Cards for all Requesters */
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                            {requesters.map(grp => {
-                                const isSelected = requester === grp.id;
-                                const spentRatio = grp.paid > 0 ? Math.min(100, Math.round((grp.spent / grp.paid) * 100)) : 0;
-
-                                return (
-                                    <div
-                                        key={grp.id}
-                                        className={`p-4 rounded-2xl border transition-all ${
-                                            isSelected
-                                                ? 'bg-primary/5 border-primary/40 ring-1 ring-primary/20'
-                                                : 'bg-slate-50/60 dark:bg-[#1c2128]/60 border-slate-200/60 dark:border-[#30363d] hover:border-slate-300'
-                                        }`}
-                                    >
-                                        <div className="flex items-start justify-between gap-3">
-                                            <div className="flex items-center gap-2.5 min-w-0">
-                                                <div className="w-9 h-9 rounded-xl bg-purple-500/10 flex items-center justify-center text-purple-500 shrink-0">
-                                                    <User size={18} />
-                                                </div>
-                                                <div className="min-w-0">
-                                                    <button
-                                                        onClick={() => pick(setRequester)(isSelected ? '' : grp.id)}
-                                                        className="font-black text-slate-900 dark:text-white hover:text-primary transition-colors text-left text-sm truncate block"
-                                                        title={grp.name}
-                                                    >
-                                                        {grp.name}
-                                                    </button>
-                                                    <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
-                                                        <span>{grp.requests} requests</span>
-                                                        <span>·</span>
-                                                        <span>{grp.pending} pending</span>
-                                                        {grp.proofs > 0 && (
-                                                            <span className="text-rose-500 font-bold">· {grp.proofs} proof issues</span>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            </div>
-
-                                            <button
-                                                type="button"
-                                                onClick={() => pick(setRequester)(isSelected ? '' : grp.id)}
-                                                className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all shrink-0 ${
-                                                    isSelected
-                                                        ? 'bg-primary text-white'
-                                                        : 'bg-white dark:bg-[#21262d] border border-slate-200 dark:border-[#30363d] text-slate-600 dark:text-slate-300 hover:border-primary/50'
-                                                }`}
-                                            >
-                                                {isSelected ? 'Filtered' : 'Filter'}
-                                            </button>
-                                        </div>
-
-                                        {/* Mini Financial Summary */}
-                                        <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-200/60 dark:border-[#30363d]">
-                                            <div>
-                                                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Received</span>
-                                                <span className="text-xs font-black text-slate-900 dark:text-white tabular-nums">{inr(grp.paid)}</span>
-                                            </div>
-                                            <div>
-                                                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Spent</span>
-                                                <span className="text-xs font-bold text-emerald-600 tabular-nums">{inr(grp.spent)}</span>
-                                            </div>
-                                            <div>
-                                                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Balance</span>
-                                                <span className="text-xs font-black text-sky-600 tabular-nums">{inr(grp.balance)}</span>
-                                            </div>
-                                        </div>
-
-                                        {/* Mini Progress Bar */}
-                                        <div className="mt-2.5 h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex">
-                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-[#2F6F73] dark:bg-emerald-500" />
-                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-[#A7C8CA] dark:bg-sky-500" />
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                            {!requesters.length && (
-                                <p className="p-6 text-xs text-slate-400 text-center col-span-2">No matching requesters for this filter.</p>
+                        /* One table for everyone: total received, spent and still held, across all their requests */
+                        <div className="space-y-2">
+                            {hasActiveFilters && (
+                                <p role="status" className="text-xs text-amber-700 dark:text-amber-400">
+                                    Filters are on, so these totals cover only the matching requests.{' '}
+                                    <button type="button" onClick={clearFilters} className="font-bold underline">Clear filters</button>
+                                </p>
                             )}
+                            <div className="overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-[#30363d]">
+                                <table className="w-full text-sm min-w-[640px] tabular-nums">
+                                    <thead>
+                                        <tr className="bg-slate-50/70 dark:bg-[#1c2128] text-xs text-slate-500 dark:text-slate-400">
+                                            <th scope="col" className="px-4 py-2.5 text-left font-semibold">Person</th>
+                                            <th scope="col" className="px-4 py-2.5 text-right font-semibold">Requests</th>
+                                            <th scope="col" className="px-4 py-2.5 text-right font-semibold">Total received</th>
+                                            <th scope="col" className="px-4 py-2.5 text-right font-semibold">Total spent</th>
+                                            {showReturned && <th scope="col" className="px-4 py-2.5 text-right font-semibold">Returned</th>}
+                                            <th scope="col" className="px-4 py-2.5 text-right font-semibold">Remaining</th>
+                                            <th scope="col" className="px-4 py-2.5"><span className="sr-only">Actions</span></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {people.rows.map(person => (
+                                            <tr key={person.id} className="border-t border-slate-100 dark:border-[#30363d]">
+                                                <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">
+                                                    {person.name}
+                                                    {person.proofs > 0 && <span className="block text-xs font-semibold text-rose-500">{person.proofs} proof issues</span>}
+                                                </td>
+                                                <td className="px-4 py-2.5 text-right">{person.requests}</td>
+                                                <td className="px-4 py-2.5 text-right">{inr(person.paid)}</td>
+                                                <td className="px-4 py-2.5 text-right">{inr(person.spent)}</td>
+                                                {showReturned && <td className="px-4 py-2.5 text-right">{inr(person.returned)}</td>}
+                                                <td className="px-4 py-2.5 text-right font-bold text-sky-700 dark:text-sky-400">{inr(person.balance)}</td>
+                                                <td className="px-4 py-2.5 text-right">
+                                                    <button
+                                                        type="button"
+                                                        aria-label={`See requests of ${person.name}`}
+                                                        onClick={() => {
+                                                            pick(setRequester)(person.id);
+                                                            document.getElementById('pc-requests-ledger')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                                        }}
+                                                        className="text-xs font-bold text-primary hover:underline whitespace-nowrap"
+                                                    >
+                                                        See requests
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                        {!people.rows.length && (
+                                            <tr><td colSpan={showReturned ? 7 : 6} className="p-6 text-xs text-slate-400 text-center">No matching requesters for this filter.</td></tr>
+                                        )}
+                                    </tbody>
+                                    {people.rows.length > 0 && (
+                                        <tfoot>
+                                            <tr className="border-t-2 border-slate-200 dark:border-[#30363d] bg-slate-50/70 dark:bg-[#1c2128] font-bold text-slate-900 dark:text-white">
+                                                <th scope="row" className="px-4 py-3 text-left">Total ({people.rows.length} people)</th>
+                                                <td className="px-4 py-3 text-right">{people.total.requests}</td>
+                                                <td className="px-4 py-3 text-right">{inr(people.total.paid)}</td>
+                                                <td className="px-4 py-3 text-right">{inr(people.total.spent)}</td>
+                                                {showReturned && <td className="px-4 py-3 text-right">{inr(people.total.returned)}</td>}
+                                                <td className="px-4 py-3 text-right text-sky-700 dark:text-sky-400">{inr(people.total.balance)}</td>
+                                                <td />
+                                            </tr>
+                                        </tfoot>
+                                    )}
+                                </table>
+                            </div>
                         </div>
                     )
                 )}
