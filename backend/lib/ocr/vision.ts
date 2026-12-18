@@ -13,8 +13,8 @@
  * and does the encoding itself.
  *
  * Model choice is the caller's, but it must advertise image input. ENGY exposes
- * `input_modalities` on GET /v1/models; as of 2026-09-05 the multimodal ones are
- * glm-5.3-flash, kimi-k3 and qwen3.8-27b.
+ * `input_modalities` on GET /v1/models. Checked 2026-12-18: qwen3.8-27b, deepseek-v4.1-flash and
+ * kimi-k3 read images; glm-5.3-flash has become text-only (it answers "does not support image input").
  */
 
 import { resolveProvider, priceOf } from '@/backend/lib/council/llm';
@@ -23,11 +23,11 @@ import { toDataUri, type RasterPage } from '@/backend/lib/ocr/rasterize';
 import { markFailed, modelFor } from '@/task-manager/ai/modelFor';
 
 /** Verified multimodal on ENGY. A model outside this set is allowed but warned about. */
-export const ENGY_VISION_MODELS = ['glm-5.3-flash', 'kimi-k3', 'deepseek-v4.1-flash'] as const;
+export const ENGY_VISION_MODELS = ['qwen3.8-27b', 'deepseek-v4.1-flash', 'kimi-k3'] as const;
 
-/** Default: best extraction quality per rupee in testing. */
+/** Default: the model the AI models catalog lists for this job (ocr_vision). */
 export const DEFAULT_VISION_MODEL =
-    process.env.OCR_VISION_MODEL || 'glm-5.3-flash';
+    process.env.OCR_VISION_MODEL || 'qwen3.8-27b';
 
 const TIMEOUT_MS = Number(process.env.OCR_VISION_TIMEOUT_MS || 60_000);
 
@@ -61,12 +61,8 @@ export interface VisionExtractResult {
  * Never throws: every failure comes back as { ok: false, error }, matching the
  * convention in documentBank/ocr.ts so a caller's control flow is unchanged.
  */
-async function visionExtractRaw(input: VisionExtractInput): Promise<VisionExtractResult> {
-    let model = input.model || DEFAULT_VISION_MODEL;
-    // qwen3.8-27b on Engy is text-only; automatically switch to multimodal glm-5.3-flash
-    if (model.includes('qwen3.8-27b')) {
-        model = 'glm-5.3-flash';
-    }
+async function visionExtractRaw(input: VisionExtractInput, tried: string[] = []): Promise<VisionExtractResult> {
+    const model = input.model || DEFAULT_VISION_MODEL;
 
     // Prioritize Engy API key when configured in env (engy=sk-engy-... or ENGY_API_KEY)
     const engyKey = (process.env.ENGY_API_KEY || process.env.engy || '').trim();
@@ -117,8 +113,10 @@ async function visionExtractRaw(input: VisionExtractInput): Promise<VisionExtrac
 
         if (!res.ok) {
             const detail = (await res.text().catch(() => '')).slice(0, 400);
-            if (/does not support image input/i.test(detail) && model !== 'glm-5.3-flash') {
-                return visionExtractRaw({ ...input, model: 'glm-5.3-flash' });
+            // The provider changes which models read images. A model that has lost it is replaced by the next one that still does.
+            const next = ENGY_VISION_MODELS.find(m => m !== model && !tried.includes(m));
+            if (/does not support image input/i.test(detail) && next) {
+                return visionExtractRaw({ ...input, model: next }, [...tried, model]);
             }
             return { ...base, ok: false, error: `${provider} ${res.status}: ${detail}` };
         }

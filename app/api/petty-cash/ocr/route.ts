@@ -8,6 +8,7 @@ import { visionExtract } from '@/backend/lib/ocr/vision';
 import { rasterizePdf, type RasterPage } from '@/backend/lib/ocr/rasterize';
 import { detectDuplicateExpense } from '@/backend/lib/pettyCash/fraudDetection';
 import sharp from 'sharp';
+import { PC_CATEGORIES } from '@/frontend/lib/pettyCash/roles';
 
 export interface PettyCashOcrData {
     amount: number | null;
@@ -24,12 +25,27 @@ export interface PettyCashOcrData {
     file_hash?: string;
 }
 
-const OCR_INSTRUCTION = `You are an expert financial auditor OCR AI parsing payment proofs, UPI receipts (Google Pay, PhonePe, Paytm, BHIM, CRED), bank transfer slips, and cash vouchers/bills in India.
+/**
+ * A receipt that prints no year ("17 Dec") cannot have its year read, and the model guesses differently each time.
+ * So the year is worked out here: the most recent such day that is not after today.
+ */
+function settleBillDate(date: string | null, hasYear: unknown, today: string): string | null {
+    if (!date) return null;
+    if (hasYear !== false) return date <= today ? date : null; // a printed date after today is a misread: leave the form's date alone
+    const monthDay = date.slice(4);
+    const year = Number(today.slice(0, 4));
+    const thisYear = `${year}${monthDay}`;
+    return thisYear <= today ? thisYear : `${year - 1}${monthDay}`;
+}
+
+/** today is YYYY-MM-DD in India. A receipt often prints no year ("17 Dec"), so the model is told the date instead of guessing one. */
+const ocrInstruction = (today: string) => `You are an expert financial auditor OCR AI parsing payment proofs, UPI receipts (Google Pay, PhonePe, Paytm, BHIM, CRED), bank transfer slips, and cash vouchers/bills in India.
 
 Analyze this receipt/screenshot and extract the transaction details into a valid JSON object with the following fields:
 {
   "amount": number | null,
   "date": "YYYY-MM-DD" | null,
+  "date_has_year": boolean,
   "vendor": string | null,
   "payment_mode": "UPI" | "Cash" | "Bank Transfer" | "Company Card" | "Other" | null,
   "payment_ref": string | null,
@@ -42,11 +58,12 @@ Analyze this receipt/screenshot and extract the transaction details into a valid
 CRITICAL RULES:
 1. The amount is the most important field. Look for bold rupee values on UPI success screens (e.g. ₹150, ₹100.00). Do not confuse it with account balance.
 2. For UPI apps (Google Pay, PhonePe, Paytm, BHIM, CRED), payment_mode MUST be "UPI".
-3. Extract UPI reference ID, UTR (typically 12 digits), or transaction ID into payment_ref. Be extremely careful and precise with digit order.
+3. Extract UPI reference ID, UTR (typically 12 digits), or transaction ID into payment_ref. Be extremely careful and precise with digit order. A bill or invoice number is not a payment reference: use null when there is no transaction reference.
 4. Status must be "SUCCESS" only if explicitly marked Paid, Successful, or has a green tick. If Failed or Declined, mark "FAILED".
-5. Format dates strictly as YYYY-MM-DD. If year is missing, assume current year 2026.
+5. Format dates strictly as YYYY-MM-DD. Today's date is ${today}. Set date_has_year to true only when a year is printed next to the date on the receipt ("17 Dec 2026", "16/12/26"); set it to false for a date like "17 Dec".
 6. confidence is a score from 0 to 100 based on clarity and legibility.
-7. Return ONLY the JSON object.`;
+7. category_hint must be exactly one of: ${PC_CATEGORIES.join(', ')}. Use null when none fits.
+8. Return ONLY the JSON object.`;
 
 async function handlePost(request: NextRequest) {
     try {
@@ -94,11 +111,15 @@ async function handlePost(request: NextRequest) {
         }
 
         const startTime = Date.now();
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
         const visionResult = await visionExtract({
             pages,
-            instruction: OCR_INSTRUCTION,
+            instruction: ocrInstruction(today),
             json: true,
             maxTokens: 1000,
+            // Reading a bill needs no reasoning. Left on, the hidden reasoning used the whole answer budget on about a
+            // third of bills (Nov 2026) and the reply came back empty.
+            thinkingOff: true,
         });
         const durationMs = Date.now() - startTime;
 
@@ -124,7 +145,7 @@ async function handlePost(request: NextRequest) {
 
         const ocrData: PettyCashOcrData = {
             amount: parsedAmount,
-            date: typeof extracted.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(extracted.date) ? extracted.date : null,
+            date: settleBillDate(typeof extracted.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(extracted.date) ? extracted.date : null, (extracted as { date_has_year?: unknown }).date_has_year, today),
             vendor: typeof extracted.vendor === 'string' ? extracted.vendor.slice(0, 150).trim() : null,
             payment_mode: extracted.payment_mode && ['UPI', 'Cash', 'Bank Transfer', 'Company Card', 'Other'].includes(extracted.payment_mode)
                 ? extracted.payment_mode

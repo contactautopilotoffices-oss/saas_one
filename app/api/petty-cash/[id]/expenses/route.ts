@@ -41,6 +41,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (reusedReceipt) return NextResponse.json({ error: reusedReceipt }, { status: 409 });
 
     const { data, error } = await supabaseAdmin.rpc('pc_expense', { actor: access.user.id, rid: id, body });
+    // A UPI expense without a UTR is accepted once sql/petty_cash_upi_reference_optional.sql has been run on the database.
+    if (error && /Payment details required/i.test(error.message) && paymentMode === 'UPI' && !paymentRef) {
+        return NextResponse.json({ error: 'This database still needs a UTR for UPI. Enter the UTR for now, or ask an admin to run sql/petty_cash_upi_reference_optional.sql in Supabase.' }, { status: 409 });
+    }
     if (!error && data) {
         try {
             const { data: recentScans } = await supabaseAdmin
