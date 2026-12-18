@@ -1,4 +1,5 @@
-// A UPI expense can be saved without its UTR (owner 2026-12-18). Bank Transfer, Company Card and Other still need a reference.
+// Expense rules changed on 2026-12-18 (owner): a UPI expense can be saved without its UTR (Bank Transfer, Company Card
+// and Other still need a reference), and a bill dated before the request can be recorded.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, id, paid, call } from './database.mjs';
@@ -21,15 +22,19 @@ async function database(extra = []) {
     return db;
 }
 // What production runs (its guard must accept the previous version), then the migration again: both are safe to repeat.
-const NOW = ['../../sql/petty_cash_upi_reference_optional.sql', '20261218000002_petty_cash_upi_reference_optional.sql', '../../sql/petty_cash_upi_reference_optional.sql'];
+const SCRIPT = '../../sql/petty_cash_expense_rules.sql';
+const NOW = [SCRIPT, '20261218000002_petty_cash_upi_reference_optional.sql', '20261218000003_petty_cash_bill_date_before_request.sql', SCRIPT];
+const day = offset => new Date(Date.now() + 5.5 * 3600e3 + offset * 86400e3).toISOString().slice(0, 10); // India date
 const expense = (db, r, extra = {}) => call(db, 'pc_expense', [id(11), r.id, {
     idempotency_key: randomUUID(), amount: 20, description: 'Courier to client', category: 'Courier', vendor: 'Speedy Couriers',
     expense_date: new Date().toISOString().slice(0, 10), payment_mode: 'UPI', payment_ref: '', no_bill_reason: 'Paid by UPI, no printed bill given', ...extra,
 }]);
 
-test('before the change a UPI expense without a UTR is refused', async () => {
+test('before the change a UPI expense without a UTR, and a bill dated before the request, are refused', async () => {
     const db = await database();
-    await assert.rejects(expense(db, await paid(db)), /Payment details required/);
+    const r = await paid(db);
+    await assert.rejects(expense(db, r), /Payment details required/);
+    await assert.rejects(expense(db, r, { payment_mode: 'Cash', expense_date: day(-3) }), /Bill date cannot be before the request date/);
     await db.close();
 });
 
@@ -54,10 +59,30 @@ test('a UTR that is entered is still checked for duplicates', async () => {
     await db.close();
 });
 
+test('a bill dated before the request is recorded; a bill dated after today is still refused', async () => {
+    const db = await database(NOW);
+    const r = await paid(db);
+    const saved = await expense(db, r, { payment_mode: 'Cash', expense_date: day(-3) });
+    assert.equal(String(saved.expense_date).slice(0, 10), day(-3));
+    await expense(db, r, { payment_mode: 'Cash', expense_date: '2019-01-01' });
+    await expense(db, r, { payment_mode: 'Cash', expense_date: day(0) });
+    await assert.rejects(expense(db, r, { payment_mode: 'Cash', expense_date: day(1) }), /valid date/);
+    await db.close();
+});
+
+test('the script also works on a database where only the UTR change was made earlier', async () => {
+    const db = await database(['20261218000002_petty_cash_upi_reference_optional.sql', SCRIPT]);
+    const r = await paid(db);
+    await expense(db, r, { expense_date: day(-3) });
+    const check = (await db.query((await read(SCRIPT)).split('-- Check (read-only).')[1].replace(/^[^\n]*\n/, ''))).rows[0];
+    assert.deepEqual(check, { upi_reference_optional: true, bill_before_request_allowed: true });
+    await db.close();
+});
+
 test('the script stops, changing nothing, when the live function is not the version it was built from', async () => {
     const db = await database();
     await db.exec(`CREATE OR REPLACE FUNCTION public.pc_expense(actor uuid, rid uuid, body jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$ BEGIN RETURN '{"changed":"elsewhere"}'::jsonb; END; $$;`);
-    await assert.rejects(db.exec(await read('../../sql/petty_cash_upi_reference_optional.sql')), /STOPPED, nothing changed/);
+    await assert.rejects(db.exec(await read(SCRIPT)), /STOPPED, nothing changed/);
     await db.exec('ROLLBACK');
     assert.deepEqual(await call(db, 'pc_expense', [id(11), id(1), {}]), { changed: 'elsewhere' });
     await db.close();

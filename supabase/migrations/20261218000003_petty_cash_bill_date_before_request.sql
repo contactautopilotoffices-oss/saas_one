@@ -1,24 +1,12 @@
--- RUN THIS IN THE SUPABASE SQL EDITOR (live project, the one in .env). Run the whole file once.
--- Generated from supabase/migrations/20261218000002_petty_cash_upi_reference_optional.sql; it adds a guard at the start and a check at the end.
--- Petty cash: a UPI expense can be saved without its UTR (owner 2026-12-18).
+-- Petty cash: a bill dated before the request can be recorded (owner 2026-12-18).
 --
--- Before: every payment mode except Cash needed a payment reference. Now Cash and UPI do not; Bank Transfer,
--- Company Card and Other still do. A UTR that IS entered is still checked for duplicates, as before.
--- Paying out a request (Accounts) is unchanged and still needs a reference for every mode except Cash.
+-- Before: an expense was refused when its bill date was earlier than the day the request was raised.
+-- People often pay first and raise the request after, so that block is removed.
+-- Still refused: a bill dated after today.
 --
--- pc_expense below is the 20261217000002 definition with only that one condition changed.
+-- pc_expense below is the 20261218000002 definition (UTR optional for UPI) with only that block removed.
 -- Safe to run more than once.
 BEGIN;
-
--- Guard: stop, changing nothing, if the live function is not the version this script was built from.
-DO $guard$
-DECLARE live text;
-BEGIN
- SELECT md5(regexp_replace(prosrc,'\s','','g')) INTO live FROM pg_proc WHERE oid=to_regprocedure('public.pc_expense(uuid,uuid,jsonb)');
- IF live IS NULL OR live NOT IN ('7f20338efb82d4977d2159296784d0c4','e99c60a8e0eee0b19a2a57459a227991') THEN
-  RAISE EXCEPTION 'STOPPED, nothing changed: live pc_expense differs from the repo version (hash %)',coalesce(live,'missing');
- END IF;
-END $guard$;
 
 CREATE OR REPLACE FUNCTION public.pc_expense(actor uuid, rid uuid, body jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
@@ -33,7 +21,6 @@ DECLARE
  reason text;
  ref text;
  bill_date date;
- request_date date;
  is_no_bill boolean;
  pending boolean; -- bill pending
  allow_pending boolean; -- bill pending: property switch
@@ -63,10 +50,6 @@ BEGIN
    RAISE EXCEPTION 'Complete expense details and valid date are required';
  END IF;
  bill_date := (body->>'expense_date')::date;
- request_date := (r.created_at AT TIME ZONE 'Asia/Kolkata')::date;
- IF bill_date < request_date THEN
-   RAISE EXCEPTION 'Bill date cannot be before the request date (%)', to_char(request_date,'DD Mon YYYY');
- END IF;
  IF coalesce(body->>'payment_mode','') NOT IN ('Cash','UPI','Bank Transfer','Company Card','Other') OR (body->>'payment_mode' NOT IN ('Cash','UPI') AND length(trim(coalesce(body->>'payment_ref','')))=0) THEN
    RAISE EXCEPTION 'Payment details required';
  END IF;
@@ -132,7 +115,3 @@ GRANT EXECUTE ON FUNCTION public.pc_expense(uuid,uuid,jsonb) TO service_role;
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;
-
--- Check (read-only). Expected: upi_reference_optional = true.
-SELECT prosrc LIKE '%NOT IN (''Cash'',''UPI'') AND length(trim(coalesce(body->>''payment_ref''%' AS upi_reference_optional
-FROM pg_proc WHERE oid=to_regprocedure('public.pc_expense(uuid,uuid,jsonb)');

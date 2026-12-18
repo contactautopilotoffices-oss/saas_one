@@ -194,6 +194,7 @@ async function handlePost(request: NextRequest) {
             extracted_amount: ocrData.amount,
             extracted_vendor: ocrData.vendor,
             extracted_ref: ocrData.payment_ref,
+            extracted_status: ocrData.status,
             confidence: ocrData.confidence,
             is_duplicate_ref: ocrData.is_duplicate_ref || false,
             duplicate_warning: ocrData.duplicate_warning || null,
