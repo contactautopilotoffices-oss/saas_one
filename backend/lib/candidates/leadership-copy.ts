@@ -1,6 +1,14 @@
 import { istLabel } from './interview-invite';
 
-export type Audience = { id: string; name: string; email: boolean; whatsapp: boolean };
+export type Audience = {
+  id: string;
+  name: string;
+  department: string | null;
+  designation: string | null;
+  automatic: boolean;
+  email: boolean;
+  whatsapp: boolean;
+};
 export function leadershipCopy(
   event: string,
   candidate: string,
@@ -23,33 +31,20 @@ export function leadershipCopy(
   ]
     .filter(Boolean)
     .join(' · ');
-  const whatsapp = (name: string, url: string) =>
-    [
-      name || 'Team member',
-      event,
-      candidate,
-      role,
-      at ? istLabel(at) : 'Choose time',
-      [round, department, panel, mode === 'online' ? 'Video interview' : venue || 'In person']
-        .filter(Boolean)
-        .join(' · ')
-        .slice(0, 600) +
-        ' · ' +
-        url,
-    ].map((s) => s.replace(/\s+/g, ' ').slice(0, 850));
+  const rows = [
+    ['Role', role],
+    ['Department', department || 'To be confirmed'],
+    ['Round', round],
+    ['When', at ? istLabel(at) : 'Choose time'],
+    ['Interviewer', panel || 'To be confirmed'],
+    ['Format', mode === 'online' ? 'Video interview' : venue || 'In person'],
+  ];
   return {
+    candidate,
     title,
     details,
-    whatsapp,
     link: 'View Interview Details',
-    rows: [
-      ['Role', role],
-      ['Department', department],
-      ['Round', round],
-      ['When', at ? istLabel(at) : 'Choose time'],
-      ['Interviewer', panel || 'To be confirmed'],
-      ['Format', mode === 'online' ? 'Video interview' : venue || 'In person'],
-    ],
+    rows,
   };
 }
 export function reportReady(submitted: boolean[], analysis: unknown) {

@@ -196,7 +196,9 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
     const outbox = readFileSync("supabase/migrations/20260721000001_event_outbox.sql", "utf8");
     await db.exec(outbox.slice(0, outbox.indexOf("-- Generic function")));
     await db.exec(readFileSync("supabase/migrations/20261217000004_recruitment_hr_rules.sql","utf8").replace(/^grant .* to service_role;$/gm,""));
+    await db.exec(readFileSync("supabase/migrations/20261218000001_interview_notification_options.sql","utf8"));
   }
+  if (options.hiringFlow !== false) await db.exec(readFileSync("supabase/migrations/20261218000002_dashboard_scorecard_dismissal.sql","utf8"));
   return db;
 }
 

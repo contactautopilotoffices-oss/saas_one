@@ -1,3 +1,5 @@
+import {leadershipCopy} from './leadership-copy';
+import {emailSchema,whatsappSchema,validWhatsApp} from './leadership-template';
 import {leadership} from './leadership';
 import {logDelivery} from './hr-routing';
 import { messageEditsSchema } from "./message-edits";
@@ -95,6 +97,7 @@ export function defaultInterviewDeps(appUrl: string, mailOrgId?: string): Interv
 }
 
 const Input = z.object({
+  leadershipOptions:z.object({extraIds:z.array(z.uuid()).max(100),email:emailSchema.optional(),whatsapp:whatsappSchema.optional()}).optional(),
   leadershipIds:z.array(z.uuid()).max(100).optional(),
   edits: messageEditsSchema.optional(),
   applicationId: z.string().regex(UUID, "Pick the candidate."),
@@ -161,8 +164,8 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const rounds=workflow?workflowInterviewRounds(workflow.steps):pos.interview_rounds?.length?interviewRoundOptions(pos.interview_rounds):null;
   if (rounds && !rounds.some(round => interviewRoundKey(round) === interviewRoundKey(input.round))) throw new CandidateActionError(400, "Choose a round from this role's interview plan.");
   if(input.leadershipIds?.length){
-    const audience=await leadership(client,orgId,pos.department);
-    if(audience.length!==input.leadershipIds.length||audience.some(p=>!input.leadershipIds!.includes(p.id)))throw new CandidateActionError(409,'Interview recipients changed. Reopen scheduling and review the names.');
+    const audience=await leadership(client,orgId,pos.department,input.leadershipOptions?.extraIds);
+    if(new Set(input.leadershipIds).size!==input.leadershipIds.length || input.leadershipIds.some(id=>!audience.some(p=>p.id===id)))throw new CandidateActionError(409,'Interview recipients changed. Reopen scheduling and review the names.');
   }
   const role = (pos as { title: string }).title;
 
@@ -175,6 +178,11 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   });
   // Owner 2026-12-17: the hiring manager is no longer invited separately when outside the panel (removed from the form).
   const length = input.durationMinutes * 60_000;
+  if(input.leadershipIds?.length && input.leadershipOptions?.whatsapp) {
+    const copy = leadershipCopy('Scheduled', record.fullName, role, pos.department, input.round, input.at, interviewers.map(p=>p.name).join(', '), input.mode, venue);
+    if (!validWhatsApp(copy,input.leadershipOptions.whatsapp))
+      throw new CandidateActionError(400,'Shorten the leadership WhatsApp message before scheduling.');
+  }
   const panelNames = new Map(interviewers.map(p => [p.id, p.name]));
   // Owner 2026-12-17: a clash names who is busy and when; "Book anyway" books regardless and notes it in the history.
   const clashes = await interviewClashes(client, orgId, interviewers.map(p => p.id), record.candidateId, when, length);
@@ -211,6 +219,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   // Owner 2026-11-21 (migration 20261121000003): the interview is filed for its follow-up, with a scorecard per interviewer.
   const cards = await fileInterview(client, orgId, by, {
     id: interviewId, candidateId: record.candidateId, applicationId: record.id, positionId, round: input.round, atLocal: input.at, durationMinutes: input.durationMinutes, mode: input.mode, venue,
+    leadershipOptions:input.leadershipIds?.length ? input.leadershipOptions : undefined,
     interviewers, joinPath: meeting?.joinPath ?? null, publicToken, leadershipIds:input.leadershipIds,
   });
   // The page exists only once the interview was filed with its token (migration 20261124000003).

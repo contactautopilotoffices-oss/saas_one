@@ -1,3 +1,4 @@
+import {defaultEmail,emailSchema,defaultWhatsApp,whatsappSchema} from '@/backend/lib/candidates/leadership-template';
 import {leadership,dispatchAlerts} from '@/backend/lib/candidates/leadership';
 import {defaultFlowDeps} from '@/backend/lib/candidates/hiring';
 import { after, NextResponse } from "next/server";
@@ -36,7 +37,14 @@ export async function GET(request: Request) {
       await requirePositionOwner(auth,position);
       const {data,error}=await auth.admin.from('candidate_positions').select('department,title').eq('organization_id',auth.orgId).eq('id',position).single();
       if(error)throw error;
-      return NextResponse.json({...data,people:await leadership(auth.admin,auth.orgId,data.department)},{headers:{'Cache-Control':'private, no-store'}});
+      const [directory, settings] = await Promise.all([
+        leadership(auth.admin, auth.orgId, data.department, 'directory'),
+        auth.admin.from('organization_settings').select('interview_leadership_email,interview_leadership_whatsapp').eq('organization_id',auth.orgId).maybeSingle(),
+      ]);
+      if (settings.error) throw settings.error;
+      const email = emailSchema.safeParse(settings.data?.interview_leadership_email).data ?? defaultEmail;
+      const whatsapp = whatsappSchema.safeParse(settings.data?.interview_leadership_whatsapp).data ?? defaultWhatsApp;
+      return NextResponse.json({...data,whatsapp,directory,people:directory.filter(p=>p.automatic),email,canConfigure:resolveCandidateAccess(auth.roles,'configure')},{headers:{'Cache-Control':'private, no-store'}});
     }
     if (params.get("slots") === "1") {
       const panel = (params.get("panel") || "").split(",").filter(Boolean).map(id => id.toLowerCase());
@@ -117,6 +125,7 @@ export async function POST(request: Request) {
   if (body instanceof NextResponse) return body;
   const auth = await requireCandidateAccess(body.orgId);
   if (auth.error) return auth.error;
+  if (Array.isArray(body.leadershipIds) && body.leadershipIds.length && !resolveCandidateAccess(auth.roles,"hr")) return NextResponse.json({error:"HR access required."},{status:403});
   const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
   try {
@@ -129,5 +138,26 @@ export async function POST(request: Request) {
     return NextResponse.json(result);
   } catch (error) {
     return errorResponse(error, "Couldn't schedule the interview");
+  }
+}
+
+export async function PATCH(request: Request) {
+  const body = await readJson(request);
+  if (body instanceof NextResponse) return body;
+  const auth = await requireCandidateAccess(body.orgId, 'configure');
+  if (auth.error) return auth.error;
+  const limited = rateLimited('write',auth.user.id,WRITE_RATE_LIMIT);
+  if (limited) return limited;
+  const isWhatsApp = body.whatsapp !== undefined;
+  const template = isWhatsApp ? whatsappSchema.safeParse(body.whatsapp) : emailSchema.safeParse(body.email);
+  if (!template.success) return NextResponse.json({error:'Check your template and its fields.'},{status:400});
+  try {
+    const {error} = await auth.admin.from('organization_settings').upsert({
+      organization_id:auth.orgId, [isWhatsApp?'interview_leadership_whatsapp':'interview_leadership_email']:template.data,
+    },{onConflict:'organization_id'});
+    if (error) throw error;
+    return NextResponse.json({ok:true});
+  } catch (error) {
+    return errorResponse(error, "Couldn't save the default template");
   }
 }

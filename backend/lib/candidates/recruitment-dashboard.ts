@@ -89,7 +89,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   type MemberRow = { id: string; candidate_id: string; position_id: string; application_id: string | null; stage: Stage; stage_changed_at: string; added_at: string; remark: string | null };
   const [ivs, cards, rawMembers, offers, reviews] = await Promise.all([
     time("week interviews", client.from("recruitment_interviews").select("id, candidate_id, application_id, position_id, interviewer_ids, round, at, mode, status").eq("organization_id", orgId).gte("at", new Date(weekStart).toISOString()).lt("at", new Date(weekStart + 7 * DAY).toISOString()).neq("status", "cancelled").order("at")),
-    time("open scorecards", (async()=>({data:await allRows<{id:string;interview_id:string;panel_user_id:string|null;panel_profile_id:string|null;panel_name:string|null}>((a,b)=>client.from('recruitment_scorecards').select('id,interview_id,panel_user_id,panel_profile_id,panel_name').eq('organization_id',orgId).is('submitted_at',null).order('id').range(a,b)),error:null}))()),
+    time("open scorecards", (async()=>({data:await allRows<{id:string;dashboard_dismissed_by:string|null;interview_id:string;panel_user_id:string|null;panel_profile_id:string|null;panel_name:string|null}>((a,b)=>client.from('recruitment_scorecards').select('id,dashboard_dismissed_by,interview_id,panel_user_id,panel_profile_id,panel_name').eq('organization_id',orgId).is('submitted_at',null).order('id').range(a,b)),error:null}))()),
     time("members", Promise.all(chunk(positionIds, 100).map(batch => allRows<MemberRow>((from, to) =>
         client.from("candidate_position_members").select("id, candidate_id, position_id, application_id, stage, stage_changed_at, added_at, remark")
           .eq("organization_id", orgId).in("position_id", batch).is("deleted_at", null).order("id").range(from, to)))).then(batches => batches.flat())),
@@ -245,14 +245,17 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   if(viewer){
     const ownPositions=new Set(positions.filter(p=>p.recruiterIds?.includes(viewer.userId)).map(p=>p.id));
     const ownInterviews=new Set(weekRows.filter(r=>r.interviewer_ids.includes(viewer.userId)).map(r=>r.id));
-    const ownCards=new Set(cardRows.filter(c=>c.panel_user_id===viewer.userId).map(c=>c.id));
+    const hidden = new Set(cardRows.filter(c => c.panel_user_id === viewer.userId && c.dashboard_dismissed_by === viewer.userId).map(c => c.id));
+    const pending = dashboard.today.scorecardsPending;
+    dashboard.today.scorecardsDismissed = pending.filter(c => c.id && hidden.has(c.id));
+    dashboard.today.scorecardsPending = pending.filter(c => !c.id || !hidden.has(c.id));
     const ownOffers=new Set(offerRows.filter(o=>o.status==='released'?!!o.position_id&&ownPositions.has(o.position_id):
       o.created_by!==viewer.userId && o.approval_submitted_by!==viewer.userId && canActAtApprovalLevel(viewer.roles,o.current_level??'') &&
       (o.current_level==='hr_head'?[config.hrHead.userId,config.hrHead.backupUserId]:o.current_level==='director'?[config.director.userId,config.director.backupUserId]:[o.current_approver_id]).includes(viewer.userId)).map(o=>o.id));
     dashboard.myRoleIds=[...ownPositions];
     dashboard.myInterviewWeek=dashboard.interviewWeek.map(day=>({...day,count:weekRows.filter(iv=>ownInterviews.has(iv.id)&&indiaDay(new Date(iv.at))===day.date).length}));
     const ownWaiting=new Set(early.filter(m=>ownPositions.has(m.position_id)).map(m=>m.candidate_id));
-    dashboard.myWork={interviews:dashboard.today.interviews.filter(iv=>ownInterviews.has(iv.id)),scorecardsPending:dashboard.today.scorecardsPending.filter(c=>!!c.id&&ownCards.has(c.id)),
+    dashboard.myWork={interviews:dashboard.today.interviews.filter(iv=>ownInterviews.has(iv.id)),scorecardsPending:dashboard.today.scorecardsPending.filter(c=>c.canOpen),scorecardsDismissed:dashboard.today.scorecardsDismissed,
       waiting:early.filter(m=>ownWaiting.has(m.candidate_id)&&ownPositions.has(m.position_id)).map(m=>({candidateName:name(m.candidate_id),positionTitle:titleOf.get(m.position_id)??'—',stageName:findStage(stages,m.stage)?.name??m.stage,days:days(m.stage_changed_at)})),
       offersAwaiting:dashboard.today.offersAwaiting.filter(o=>ownOffers.has(o.id))};
   }
@@ -330,4 +333,13 @@ async function pipelineSources(client: SupabaseClient, orgId: string, candidateI
     counts.set(source, (counts.get(source) ?? 0) + 1);
   }
   return [...counts.entries()].map(([source, count]) => ({ source, count })).sort((a, b) => b.count - a.count || a.source.localeCompare(b.source));
+}
+
+export async function setScorecardDismissed(client: SupabaseClient, orgId: string, userId: string, id: string, dismissed: boolean) {
+  const { data, error } = await client.from('recruitment_scorecards')
+    .update({ dashboard_dismissed_by: dismissed ? userId : null })
+    .eq('organization_id', orgId).eq('id', id).eq('panel_user_id', userId)
+    .is('submitted_at', null).select('id').maybeSingle();
+  if (error) throw error;
+  if (!data) throw new CandidateActionError(404, 'This pending scorecard is no longer assigned to you.');
 }

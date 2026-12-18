@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 
-import { recruitmentDashboard, type DashboardTimings } from "@/backend/lib/candidates/recruitment-dashboard";
+import { recruitmentDashboard, setScorecardDismissed, type DashboardTimings } from "@/backend/lib/candidates/recruitment-dashboard";
 import { recruitmentReport } from "@/backend/lib/candidates/recruitment-report";
 import { DAY } from "@/backend/lib/candidates/workdays";
 import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 
-import { errorResponse, requireCandidateAccess, UUID } from "../_lib/auth";
+import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import { errorResponse, readJson, rateLimited, requireCandidateAccess, UUID } from "../_lib/auth";
 
 export const runtime = "nodejs";
 
@@ -33,5 +34,22 @@ export async function GET(request: Request) {
     return NextResponse.json(dashboard,{headers:{"Cache-Control":"private, no-store","Server-Timing":serverTiming}});
   } catch (error) {
     return errorResponse(error, "Couldn't load the dashboard");
+  }
+}
+
+export async function PATCH(request: Request) {
+  const body = await readJson(request);
+  if (body instanceof NextResponse) return body;
+  const auth = await requireCandidateAccess(body.orgId, 'hr');
+  if (auth.error) return auth.error;
+  const limited = rateLimited('write', auth.user.id, WRITE_RATE_LIMIT);
+  if (limited) return limited;
+  if (typeof body.scorecardId !== 'string' || !UUID.test(body.scorecardId) || typeof body.dismissed !== 'boolean')
+    return NextResponse.json({ error: 'Invalid scorecard update.' }, { status: 400 });
+  try {
+    await setScorecardDismissed(auth.admin, auth.orgId, auth.user.id, body.scorecardId, body.dismissed);
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    return errorResponse(error, "Couldn't update scorecard visibility.");
   }
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import ScorecardChannels from '../../candidates/ScorecardChannels';
-import DashboardScorecards from './DashboardScorecards';
+import DashboardScorecards, {type OnDismiss} from './DashboardScorecards';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3, MapPin, RefreshCw, Users, Video } from 'lucide-react';
 import { INTERVIEW_STATUS_LABELS, type CalendarInterview, type RecruitmentDashboard } from '@/backend/lib/candidates/types';
@@ -74,7 +74,7 @@ const LINE = 'border-border';
 const PAST = 'bg-[repeating-linear-gradient(135deg,rgba(38,38,38,.04)_0_6px,transparent_6px_12px)] dark:bg-[repeating-linear-gradient(135deg,rgba(255,255,255,.04)_0_6px,transparent_6px_12px)]';
 const VIEWS: Array<{ key: CalView; label: string }> = [{ key: 'day', label: 'Day' }, { key: 'week', label: 'Week' }, { key: 'month', label: 'Month' }];
 
-export default function HubInterviews({ orgId, data, scope='team', onOpen, onInterview }: { scope?:'mine'|'team'; orgId: string; data: RecruitmentDashboard; onOpen: (view: RecruitmentView) => void; onInterview: (id: string) => void }) {
+export default function HubInterviews({ orgId, data, scope='team', onOpen, onInterview, onDismiss }: { onDismiss: OnDismiss; scope?:'mine'|'team'; orgId: string; data: RecruitmentDashboard; onOpen: (view: RecruitmentView) => void; onInterview: (id: string) => void }) {
     const [calendarOpen, setCalendarOpen] = useState(false);
     const [weekList, setWeekList] = useState<CalendarInterview[] | null>(null);
     const [weekError, setWeekError] = useState('');
@@ -371,9 +371,8 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
                     {weekList === null ? <p className={`mt-2 text-sm ${INK3}`}>{weekError || 'Loading this week'}</p> : weekList.filter(iv => Date.parse(iv.at) >= today + DAY && iv.status === 'scheduled').slice(0, 5).map(iv => <button type="button" key={iv.id} onClick={() => { openDay(dayStart(Date.parse(iv.at))); openDetails(iv.id); }} className={`mt-1 flex w-full items-center gap-2 rounded-xl p-2 text-left ${ROW_HOVER}`}><span className={`grid h-10 w-12 shrink-0 place-items-center rounded-xl text-xs font-bold ${TONE.b}`}>{dayLabel(Date.parse(iv.at), { day: 'numeric', month: 'short' })}</span><span className="min-w-0 grow"><strong className="block truncate text-sm">{iv.candidateName}</strong><span className={`block truncate text-xs ${INK3}`}>{time(iv.at)} · {roundLine(iv)}</span></span></button>)}
                     {weekList !== null && !weekList.some(iv => Date.parse(iv.at) >= today + DAY && iv.status === 'scheduled') && <p className={`mt-2 text-sm ${INK3}`}>No further interviews scheduled this week.</p>}
                 </section>
-                <section aria-label="Scorecards overdue" className={`${GLASS} p-5`}><h2 className={H2}>Scorecards overdue</h2>
-                    {!data.today.scorecardsPending.length && <p className={`mt-2 text-sm ${INK3}`}>Every scorecard is in.</p>}
-                    <DashboardScorecards orgId={orgId} cards={data.today.scorecardsPending}/>
+                <section aria-label="Scorecards overdue" className={`${GLASS} p-5`}>
+                    <DashboardScorecards interviews orgId={orgId} work={data.today} onDismiss={onDismiss}/>
                 </section>
             </div>
             <details open={calendarOpen} onToggle={event => setCalendarOpen(event.currentTarget.open)}>

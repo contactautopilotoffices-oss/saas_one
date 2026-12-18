@@ -66,6 +66,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         const requests = [];
+        let pipelineStage='final_reject';
         let duplicatesCleared = false;
         let candidateReads = 0;
         let savedFeedback;
@@ -83,7 +84,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
             sheetId: null, sheetName: null, sourceRow: null, candidateSource: null, sourcingDate: '2026-11-10', remark: null,
             createdAt: '2026-11-10', updatedAt: '2026-11-20', deletedAt: null, indexed: true,
         };
-        const position = { id: 'position-1', title: 'Engineer', location: 'Mumbai', status: 'open', filters: {}, prefer: {} };
+        const position = { id: 'position-1', title: 'Engineer', location: 'Mumbai', status: 'open', daysOpen: 12, filters: {}, prefer: {} };
         const file = { id: 'existing', fileName: 'Asha CV.pdf', fileSize: 1000, createdAt: '2026-11-20', downloadedAt: null, sourceKind: null,
             candidateId: candidate.candidateId, candidateName: candidate.fullName, textStatus: 'ready', extractStatus: 'done', removed: false, other: false };
         const application = { id: 'form-1', candidateId: candidate.candidateId, applicationId: candidate.id, positionId: position.id, positionTitle: position.title,
@@ -104,7 +105,8 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
             requests.push({ pathname, method, body, search: searchParams.toString() });
             const path = pathname.replace('/api/candidates', '');
             let json = {};
-            if (path === '/interviews') json = { interviews: [interview] };
+            if (pathname === '/api/hr/exits') json = [];
+            if (path === '/interviews') json = { interviews: searchParams.get('view')==='scorecards'?[]:[interview] };
             if (path === '/offers') {
                 if (searchParams.has('handovers') && handoverUnavailable) return route.fulfill({status:503,json:{error:'Handover service unavailable'}});
                 json = searchParams.has('handovers') ? { handovers:handoverRows } : { canManageOffers, offers:[{ ...offer, status:offerStatus, letterFileName }] };
@@ -137,19 +139,27 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
             if (path === '/outreach/campaigns') json = method === 'POST'
                 ? { done: true, campaign: { status:'done', counts:{ sent:1, failed:0, skipped:0, queued:0, sending:0, unknown:0 } } }
                 : { campaigns: [], mailboxes: [{ id:'box', address:'hr@example.com' }] };
+            if (path === '/outreach/campaigns' && body?.action === 'preview') json = { emailTemplate: { subject:'Application update', body:'Thank you for applying.', buttonLabel:'' } };
             if (path === '/outreach/preview') json = { preview: { canSend: true, checks:{withinHours:true}, stageUpdate:{defaultText:'Thank you for applying.'} } };
             if (path === '/positions') json = { positions: [position] };
             if (path.endsWith('/positions') && path !== '/positions') json = { memberships: [{
-                position, member: { id:'member-1', positionId:position.id, candidateId:candidate.candidateId, applicationId:candidate.id, stage:'sourced', stageChangedAt:'2026-11-23' },
+                position, member: { id:'member-1', positionId:position.id, candidateId:candidate.candidateId, applicationId:candidate.id, stage:pipelineStage, stageChangedAt:pipelineStage==='screening_pending'?new Date().toISOString():'2026-11-23' },
             }] };
             if (path === '/positions/position-1') json = { position, score: null };
             if (path === '/stages') json = { stages: [
                 { key:'sourced', name:'Sourced', column:'Sourced', kind:'progress', tone:'blue', whatsapp:false, needsRemark:false, hidden:false },
+                { key:'screening_pending', name:'Screening Pending', column:'Screening', kind:'progress', tone:'amber', whatsapp:false, needsRemark:false, hidden:false },
+                { key:'l1_select', name:'L1 Select', column:'L1', kind:'progress', tone:'green', whatsapp:false, needsRemark:false, hidden:false },
                 { key:'final_reject', name:'Final round reject', column:'Final', kind:'rejected', tone:'red', whatsapp:true, needsRemark:true, hidden:false },
             ], source:'database' };
+            if (path === '/positions/position-1/members/member-1' && method === 'PATCH') {
+                assert.deepEqual(body,{orgId:'org',stage:'screening_pending',expectedStage:'sourced'});
+                pipelineStage = body.stage;
+                json = {member:{id:'member-1',stage:pipelineStage}};
+            }
             if (path.endsWith('/members')) json = { members: [{
                 id:'member-1', positionId:position.id, record:candidate, applicationId:candidate.id, candidateId:candidate.candidateId,
-                stage:'final_reject', stageChangedAt:'2026-11-23', addedAt:'2026-11-23', remark:null,
+                stage:pipelineStage, stageChangedAt:pipelineStage==='screening_pending'?new Date().toISOString():'2026-11-23', addedAt:'2026-11-23', remark:null,
             }] };
             if (path === '/resume-mail') json = { connections: [] };
             if (path === '/resumes/summary') json = { total: 1, linked: 1, unlinked: 0, totalBytes: 1000, devices: [], textPending: 0, extractPending: 0, unreadable: 0 };
@@ -205,6 +215,50 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         const stageSends = requests.filter(x => x.method === 'POST' && x.body.expectedStage === 'final_reject');
         assert.deepEqual(stageSends.map(x => x.pathname).sort(), ['/api/candidates/outreach','/api/candidates/outreach/campaigns']);
 
+        pipelineStage = 'l1_select';
+        await page.goto(`${base}/pipeline`);
+        await page.getByRole('button', {name:'Asha Rao',exact:true}).first().click();
+        const details = page.getByRole('dialog',{name:'Asha Rao',exact:true});
+        const stageMessage = page.getByRole('dialog',{name:'Notify Asha Rao?'});
+        const openMessage = async () => {
+            await details.getByRole('button',{name:'More actions',exact:true}).click();
+            await details.getByRole('button',{name:'Send stage message'}).click();
+            await stageMessage.getByText(/Engineer.*L1 Select/).waitFor();
+        };
+        const start = requests.length;
+        await openMessage();
+        await stageMessage.getByRole('button',{name:'Skip for now'}).click();
+        await stageMessage.waitFor({state:'hidden'});
+        assert.equal(requests.slice(start).some(x=>x.body?.action==='send'||x.body?.kind==='stage_update'),false);
+        await openMessage();
+        await stageMessage.getByRole('checkbox',{name:/^WhatsApp/}).check();
+        await stageMessage.getByRole('checkbox',{name:/^Email/}).check();
+        await stageMessage.getByRole('button',{name:'Send',exact:true}).click();
+        await stageMessage.waitFor({state:'hidden'});
+        const sent = requests.slice(start).filter(x=>x.method==='POST'&&x.body?.expectedStage==='l1_select');
+        assert.deepEqual(sent.map(x=>x.pathname).sort(),['/api/candidates/outreach','/api/candidates/outreach/campaigns']);
+        assert.ok(sent.every(x=>x.body.positionId===position.id));
+        assert.ok(!requests.slice(start).some(x=>x.method==='PATCH'));
+
+        pipelineStage = 'sourced';
+        await page.goto(`${base}/pipeline`);
+        await page.getByRole('button', {name:'Asha Rao',exact:true}).first().click();
+        const callsTab = page.getByRole('tab',{name:/^Calls/});
+        const prompt = page.getByRole('dialog',{name:'Move to Screening Pending?'});
+        await callsTab.click();
+        await prompt.getByRole('button',{name:'Cancel'}).click();
+        assert.equal(pipelineStage,'sourced');
+        assert.equal(await callsTab.getAttribute('aria-selected'),'false');
+        await callsTab.click();
+        await prompt.getByRole('button',{name:'Move & Open Calls'}).click();
+        await page.getByRole('heading',{name:'Add a call'}).waitFor();
+        assert.equal(await callsTab.getAttribute('aria-selected'),'true');
+        assert.equal(pipelineStage,'screening_pending');
+        await page.getByRole('tab',{name:'Overview'}).click();
+        await callsTab.click();
+        await page.getByRole('heading',{name:'Add a call'}).waitFor();
+        assert.equal(requests.filter(r=>r.method==='PATCH' && r.pathname.endsWith('/members/member-1')).length,1);
+
         await page.goto(`${base}/resumes`);
         await page.getByRole('button', { name: 'Bulk upload folder' }).waitFor();
         await page.getByRole('button', { name: 'Upload resume files' }).waitFor();
@@ -224,7 +278,8 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         await page.getByRole('button', { name: 'Asha Rao', exact: true }).click();
         const profile = page.getByRole('dialog', { name: 'Asha Rao' });
         await profile.getByRole('tab', { name: 'Overview' }).waitFor();
-        await profile.getByText('₹42,000/month (in-hand)', { exact: false }).waitFor();
+        await profile.getByRole('listitem').filter({ hasText: 'Current Salary: ₹42,000/month (in-hand)' }).waitFor();
+        assert.equal(await profile.getByText('42inhand', { exact: true }).count(), 0);
         await profile.getByRole('button', { name: 'Schedule interview', exact: true }).waitFor();
         await profile.getByRole('button', { name: 'Add feedback', exact: true }).click();
         await profile.getByRole('combobox', { name: 'Interview round' }).selectOption('Director Interview');

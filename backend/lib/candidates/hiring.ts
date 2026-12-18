@@ -223,6 +223,7 @@ export async function fileInterview(client: SupabaseClient, orgId: string, by: A
   interviewers: { id: string; name: string; guest?: boolean }[]; joinPath: string | null;
   /** Owner 2026-11-24 (migration 20261124000003): the interview page's key; left out before the migration. */
   leadershipIds?:string[];
+  leadershipOptions?: import('./leadership-template').LeadershipOptions;
   publicToken?: string | null;
   /** Owner 2026-12-17 (migration 20261217000002): the planned length; left out before the migration. */
   durationMinutes?: number;
@@ -231,7 +232,7 @@ export async function fileInterview(client: SupabaseClient, orgId: string, by: A
   const values: Record<string, unknown> = {
     id: row.id, organization_id: orgId, candidate_id: row.candidateId, application_id: row.applicationId, position_id: row.positionId, round: row.round,
     at: istToInstant(row.atLocal).toISOString(), at_local: row.atLocal, mode: row.mode, venue: row.venue, interviewer_ids: row.interviewers.map((p) => p.id),
-    join_path: row.joinPath, created_by: by.id, ...(row.leadershipIds?{leadership_ids:row.leadershipIds}:{}),
+    join_path: row.joinPath, created_by: by.id, ...(row.leadershipIds?{leadership_ids:row.leadershipIds,leadership_options:row.leadershipOptions}:{}),
   };
   const withLength = row.durationMinutes ? { ...values, duration_minutes: row.durationMinutes } : values;
   let { error } = await client.from(INTERVIEWS).insert(row.publicToken ? { ...withLength, public_token: row.publicToken } : withLength);

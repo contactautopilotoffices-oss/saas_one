@@ -13,13 +13,26 @@ export async function briefAccess(id: string) {
   const { data: i, error } = await db
     .from('recruitment_interviews')
     .select(
-      'organization_id,position_id,candidate_id,application_id,leadership_ids,status,round,mode,venue,at_local,duration_minutes,join_path,at',
+      'organization_id,position_id,candidate_id,application_id,leadership_ids,leadership_options,status,round,mode,venue,at_local,duration_minutes,join_path,at',
     )
     .eq('id', id)
     .contains('leadership_ids', [user.id])
     .maybeSingle();
   if (error) throw error;
-  if (!i) notFound();
+  if (!i) {
+    // Staff who received the same WhatsApp button use Hiring's own access checks.
+    const delivery = await db.from('recruitment_interviews')
+      .select('organization_id,recruitment_report_deliveries!inner(user_id)')
+      .eq('id', id)
+      .eq('recruitment_report_deliveries.user_id', user.id)
+      .eq('recruitment_report_deliveries.channel', 'whatsapp')
+      .eq('recruitment_report_deliveries.status', 'sent')
+      .maybeSingle();
+    if (delivery.error) throw delivery.error;
+    const org = delivery.data?.organization_id;
+    if (org) redirect('/' + org + '/recruitment?view=interviews&interview=' + id);
+    notFound();
+  }
   const org = i.organization_id;
   const { data: p, error: pe } = await db
     .from('candidate_positions')
@@ -29,7 +42,7 @@ export async function briefAccess(id: string) {
     .is('deleted_at', null)
     .maybeSingle();
   if (pe) throw pe;
-  if (!p || !(await leadership(db, org, p.department)).some((person) => person.id === user.id)) notFound();
+  if (!p || !(await leadership(db, org, p.department, i.leadership_options?.extraIds)).some((person) => person.id === user.id)) notFound();
   const available = await db
     .from('candidates')
     .select('id')

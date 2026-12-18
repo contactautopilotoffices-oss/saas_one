@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react';
+import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { api, qs } from './api';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, INPUT, Tag } from './ui';
 import { K_FORM_LABEL } from './page-kit';
@@ -134,13 +134,13 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
     const field = (name: 'start' | 'end' | 'length', label: string, value: string, step: (n: number) => void, pm?: { on: boolean; flip: (pm: boolean) => void }) => (
         <div className="min-w-0">
             <span className={K_FORM_LABEL}>{label}</span>
-            <div className="mt-1 flex items-center gap-1">
-                <button type="button" onClick={() => step(-15)} aria-label={`${label} 15 minutes earlier`} className={`${BTN_SECONDARY} h-9 w-9 shrink-0 px-0`}><Minus className="h-3.5 w-3.5" /></button>
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+                <button type="button" onClick={() => step(-15)} aria-label={`${label} 15 minutes earlier`} className={`${BTN_SECONDARY} h-9 w-9 shrink-0 !px-0`}><ChevronLeft className="h-4 w-4 shrink-0" /></button>
                 <input value={drafts[name] ?? value} aria-label={label} inputMode="text"
                     onChange={e => setDrafts(x => ({ ...x, [name]: e.target.value }))}
                     onBlur={() => commit(name)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commit(name); } if (e.key === 'Escape') setDrafts(x => ({ ...x, [name]: null })); }}
-                    className={`${INPUT} h-9 min-w-0 flex-1 px-1 text-center font-semibold`} />
-                <button type="button" onClick={() => step(15)} aria-label={`${label} 15 minutes later`} className={`${BTN_SECONDARY} h-9 w-9 shrink-0 px-0`}><Plus className="h-3.5 w-3.5" /></button>
+                    className={`${INPUT} h-9 min-w-[54px] flex-1 !px-0 text-center font-semibold`} />
+                <button type="button" onClick={() => step(15)} aria-label={`${label} 15 minutes later`} className={`${BTN_SECONDARY} h-9 w-9 shrink-0 !px-0`}><ChevronRight className="h-4 w-4 shrink-0" /></button>
                 {pm && (
                     <span role="group" aria-label={`${label}: AM or PM`} className="inline-flex shrink-0 overflow-hidden rounded-lg ring-1 ring-inset ring-border">
                         {(['AM', 'PM'] as const).map(h => (
@@ -165,13 +165,13 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
             </button>
 
             {open && (
-                <div className="mt-2 space-y-3 rounded-xl bg-surface-elevated px-3 py-3 ring-1 ring-inset ring-border-subtle">
+                <div className="@container mt-2 space-y-3 rounded-xl bg-surface-elevated px-3 py-3 ring-1 ring-inset ring-border-subtle">
                     <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                         <div>
                             <div className="flex items-center gap-x-1">
-                                <button type="button" disabled={monthIndex <= 0} onClick={() => setView(v => { const d = new Date(Date.UTC(v.y, v.m - 1, 1)); return { y: d.getUTCFullYear(), m: d.getUTCMonth() }; })} aria-label="Previous month" className={`${BTN_SECONDARY} h-8 w-8 px-0`}><ChevronLeft className="h-4 w-4" /></button>
+                                <button type="button" disabled={monthIndex <= 0} onClick={() => setView(v => { const d = new Date(Date.UTC(v.y, v.m - 1, 1)); return { y: d.getUTCFullYear(), m: d.getUTCMonth() }; })} aria-label="Previous month" className={`${BTN_SECONDARY} h-8 w-8 !px-0`}><ChevronLeft className="h-4 w-4 shrink-0" /></button>
                                 <p className="flex-1 text-center text-sm font-semibold text-text-primary">{new Date(Date.UTC(view.y, view.m, 1)).toLocaleDateString('en-IN', { timeZone: 'UTC', month: 'long', year: 'numeric' })}</p>
-                                <button type="button" disabled={monthIndex >= MONTHS_AHEAD} onClick={() => setView(v => { const d = new Date(Date.UTC(v.y, v.m + 1, 1)); return { y: d.getUTCFullYear(), m: d.getUTCMonth() }; })} aria-label="Next month" className={`${BTN_SECONDARY} h-8 w-8 px-0`}><ChevronRight className="h-4 w-4" /></button>
+                                <button type="button" disabled={monthIndex >= MONTHS_AHEAD} onClick={() => setView(v => { const d = new Date(Date.UTC(v.y, v.m + 1, 1)); return { y: d.getUTCFullYear(), m: d.getUTCMonth() }; })} aria-label="Next month" className={`${BTN_SECONDARY} h-8 w-8 !px-0`}><ChevronRight className="h-4 w-4 shrink-0" /></button>
                                 <button type="button" onClick={() => setView(firstMonth)} className={`${BTN_GHOST} h-8 px-2 text-xs`}>Today</button>
                             </div>
                             <div className="mt-2 grid grid-cols-7 gap-1 text-center" role="grid" aria-label="Pick a day">
@@ -184,7 +184,7 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
                                     return (
                                         <button key={c.day} type="button" disabled={!ok} onClick={() => pickDay(c.day)} aria-pressed={selected}
                                             aria-label={`${Number(c.day.slice(8))}${holiday ? ', holiday' : ''}${c.day === today ? ', today' : ''}${busyDay ? ', someone is busy' : ''}`}
-                                            className={`h-8 rounded-lg text-[13px] ${selected ? 'bg-primary font-semibold text-white'
+                                            className={`h-8 !min-w-0 !px-0 rounded-lg text-[13px] ${selected ? 'bg-primary font-semibold text-white'
                                                 : ok ? `bg-surface text-text-primary ring-1 ring-inset hover:bg-muted ${busyDay ? 'ring-amber-400' : c.day === today ? 'ring-border' : 'ring-transparent'}`
                                                 : `text-text-tertiary opacity-50 ${holiday ? 'line-through' : ''}`}`}>
                                             {Number(c.day.slice(8))}
@@ -215,7 +215,7 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
                         </div>
                     </div>
 
-                    <div className="grid gap-2 sm:grid-cols-3">
+                    <div className="grid gap-2 @min-[690px]:grid-cols-3">
                         {field('start', 'Start', clockText(start), n => setStart(start + n), { on: start >= 720, flip: pm => { if (pm !== start >= 720) setStart(start + (pm ? 720 : -720)); } })}
                         {field('end', 'End (planned)', clockText(end % 1440), n => setEnd(end + n), { on: endPm, flip: pm => { if (pm !== endPm) setEnd(end + (pm ? 720 : -720)); } })}
                         {field('length', 'Length', formatLength(length), n => setLength(Math.max(MIN_LENGTH, length + n)))}

@@ -38,10 +38,11 @@ test('the Candidates profile opens the Pipeline scheduler for the position just 
         };
         const roles = [
             { id: 'operations', title: 'Operations', status: 'open', interviewRounds: ['Operations round'], filters: {}, prefer: {} },
-            { id: 'technology', title: 'Technology', status: 'open', interviewRounds: ['Technology round'], filters: {}, prefer: {} },
+            { id: 'technology', title: 'Technology', status: 'open', interviewRounds: ['L1', 'Technology round'], filters: {}, prefer: {} },
         ];
         const memberships = [];
         let scheduled;
+        await page.route('**/api/hr/exits**', route => route.fulfill({ json: [] }));
         await page.route('**/api/candidates**', route => {
             const url = new URL(route.request().url());
             const path = url.pathname.replace('/api/candidates', '');
@@ -63,7 +64,7 @@ test('the Candidates profile opens the Pipeline scheduler for the position just 
                 scheduled = route.request().postDataJSON();
                 return route.fulfill({ json: { interview: { round: scheduled.round }, sent: [] } });
             }
-            return route.fulfill({ json: { sheets: [], actions: [], calls: [], files: [], conflicts: [], stages: [], applications: [], reasons: [], people: [], interviews: [] } });
+            return route.fulfill({ json: { views: [], questions: [], sheets: [], actions: [], calls: [], files: [], conflicts: [], stages: [], applications: [], reasons: [], people: [], directory: [], interviews: [] } });
         });
         await page.goto(`http://127.0.0.1:${server.address().port}`);
         await page.getByRole('button', { name: 'Asha Rao', exact: true }).first().click();
@@ -78,11 +79,16 @@ test('the Candidates profile opens the Pipeline scheduler for the position just 
             await hiring.getByText(role.title, { exact: true }).waitFor();
         }
         assert.equal(await interviews.getAttribute('aria-selected'), 'true');
-        const picker = profile.getByRole('combobox', { name: 'Position in this profile' });
-        assert.equal(await picker.inputValue(), 'technology');
-        await picker.selectOption('operations');
+        assert.deepEqual((await profile.getByRole('tab').allTextContents()).map(text => text.replace(/\d+$/, '').trim()),
+            ['Overview', 'Resume', 'Calls', 'Interviews', 'Assignments', 'Approval & Offer', 'Activity']);
+        const picker = profile.getByRole('button', { name: 'In 2 positions', exact: true });
+        const menu = profile.getByRole('region', { name: 'Assigned positions' });
+        await picker.click();
+        assert.equal(await menu.getByRole('button', { name: /Technology/ }).getAttribute('aria-pressed'), 'true');
+        await menu.getByRole('button', { name: /Operations/ }).click();
         await hiring.getByText('Operations', { exact: true }).waitFor();
-        await picker.selectOption('technology');
+        await picker.click();
+        await menu.getByRole('button', { name: /Technology/ }).click();
         await hiring.getByText('Technology', { exact: true }).waitFor();
         const schedule = hiring.getByRole('button', { name: 'Schedule interview', exact: true });
         await schedule.click();

@@ -1,3 +1,4 @@
+import { reportWhatsAppParams } from './leadership-template';
 import { leadershipEmail, reportCopy } from './leadership-email';
 import {leadership,leadershipPath} from './leadership';
 import {reportReady} from './leadership-copy';
@@ -84,7 +85,7 @@ export type InterviewFeedback = Awaited<ReturnType<typeof interviewFeedback>>;
 
 // The database schedules this after either completion event. The lease also protects overlapping cron runs.
 export async function deliverInterviewReports(client: SupabaseClient, depsFor: (org: string) => FlowDeps, deadline: number) {
-  const list = await client.from('recruitment_interviews').select('id,organization_id,candidate_id,position_id,round,at,status_at,interviewer_ids,leadership_ids,report_due_at')
+  const list = await client.from('recruitment_interviews').select('id,organization_id,candidate_id,position_id,round,at,status_at,interviewer_ids,leadership_ids,leadership_options,report_due_at')
     .lte('report_due_at', new Date().toISOString()).eq('status', 'done').order('report_due_at').limit(20);
   if (list.error) throw list.error;
   for (const interview of list.data ?? []) {
@@ -106,7 +107,7 @@ export async function deliverInterviewReports(client: SupabaseClient, depsFor: (
       if (ready && person.data && position.data) {
         const feedback = await interviewFeedback(client, org, interview.candidate_id, interview.id, true);
         const rules=await loadHrRules(client,org);
-        const leaders=new Set(interview.leadership_ids?.length?(await leadership(client,org,position.data.department)).filter(p=>interview.leadership_ids.includes(p.id)).map(p=>p.id):[]);
+        const leaders=new Set(interview.leadership_ids?.length?(await leadership(client,org,position.data.department,interview.leadership_options?.extraIds)).filter(p=>interview.leadership_ids.includes(p.id)).map(p=>p.id):[]);
         const waiting=leaders.size>0&&!reportReady(panel.map(c=>!!c.submitted_at),feedback.analysis);
         if(waiting){
           const meeting=await interviewMeeting(client,org,interview.candidate_id,interview.id);
@@ -187,7 +188,7 @@ export async function deliverInterviewReports(client: SupabaseClient, depsFor: (
             if (channel === 'whatsapp') {
               const sent = await deps.sendWhatsApp?.({
                 phone: '91' + parsePhone(u.phone).key, userName: u.full_name, campaignName: process.env.AISENSY_STAFF_INTERVIEW_REPORT_CAMPAIGN || 'hr_staff_interview_report_v1',
-                templateParams: [candidate, role, interview.round || 'Interview', scores, summary, href].map(v => v.replace(/\s+/g, ' ').slice(0, 850))
+                templateParams: reportWhatsAppParams(u.full_name, candidate, role, position.data.department, interview.round, panel, interview.id),
               });
               if (!sent?.success) throw Error(sent?.error || 'WhatsApp delivery failed');
             }

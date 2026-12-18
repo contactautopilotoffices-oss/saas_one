@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Ban, MessageSquareText, ShieldOff } from 'lucide-react';
+import type { RemarkBullet } from '@/backend/lib/candidates/remark-format';
 import type { CandidateAction } from '@/backend/lib/candidates/actions';
 import {
     BLACKLIST_REASON_LABELS, BLACKLIST_REASONS, CALL_FACT_LABELS, REMARK_REQUIRED_STATUSES, STATUS_LABELS,
@@ -279,10 +280,22 @@ export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: strin
             {remarks.length > 0 && (
                 <div className="mt-2 space-y-2">
                     {remarks.slice(0, 4).map(note => {
-                        const stage = note.action === 'stage_change' ? note.toValue : note.meta.stage ?? note.meta.round;
+                        const { bullets, kind, rating, recommendation, round } = note.meta;
+                        const formatted = Array.isArray(bullets) && bullets.length > 0 && bullets.every((b): b is RemarkBullet =>
+                            typeof b?.label === 'string' && !!b.label.trim() && typeof b.value === 'string' && !!b.value.trim());
+                        const feedback = kind === 'feedback' || kind === 'scorecard';
+                        const stage = note.action === 'stage_change' ? note.toValue : note.meta.stage ?? (feedback ? null : round);
                         return <div key={note.id} className="rounded-lg bg-surface-elevated px-3 py-2">
                             <p className="mb-1 text-xs text-text-secondary">{[note.byName, typeof stage === 'string' && stage.replace(/_/g, ' '), formatDate(note.at)].filter(Boolean).join(' · ')}</p>
-                            <p className="whitespace-pre-wrap break-words text-[13px] text-text-primary">{note.remark}</p>
+                            {feedback && <p className="mb-1 break-words text-xs font-semibold">
+                                {[kind === 'scorecard' ? 'Scorecard' : 'Feedback', typeof round === 'string' && round,
+                                    typeof rating === 'number' && rating + '/5',
+                                    typeof recommendation === 'string' && (RECOMMENDATION_LABEL[recommendation] ?? recommendation)]
+                                    .filter(Boolean).join(' \u00b7 ')}
+                            </p>}
+                            {formatted ? <ul className="list-disc space-y-1 pl-4 text-[13px] text-text-primary">
+                                {bullets.map((bullet, index) => <li key={index} className="break-words"><strong>{bullet.label}:</strong> {bullet.value}</li>)}
+                            </ul> : <p className="whitespace-pre-wrap break-words text-[13px] text-text-primary">{note.remark}</p>}
                         </div>;
                     })}
                 </div>
