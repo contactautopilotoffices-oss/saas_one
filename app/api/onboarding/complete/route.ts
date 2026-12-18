@@ -6,7 +6,7 @@ import { NotificationService } from '@/backend/services/NotificationService';
 const AUTOPILOT_ORG_ID = process.env.NEXT_PUBLIC_AUTOPILOT_ORG_ID;
 
 // Roles that join the organization directly, with no property membership.
-const ORG_ONLY_ROLES = ['accounts', 'it', 'design'];
+const ORG_ONLY_ROLES = ['accounts', 'it', 'design', 'legal'];
 
 export async function POST(request: NextRequest) {
     try {

@@ -26,7 +26,7 @@ const VALID_APP_ROLES = new Set([
     'food_vendor', 'mst', 'security', 'vendor', 'soft_service_staff',
     'soft_service_supervisor', 'soft_service_manager', 'super_tenant',
     'maintenance_vendor', 'procurement', 'bd_rep', 'bd_admin', 'org_admin',
-    'accounts', 'ops_super_admin', 'hr', 'hr_head', 'tech', 'it', 'design'
+    'accounts', 'ops_super_admin', 'hr', 'hr_head', 'tech', 'it', 'design', 'legal'
 ]);
 
 function normalizeAndFilterRoles(roles: string[]): string[] {

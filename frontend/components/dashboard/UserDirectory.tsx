@@ -515,7 +515,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
             }
 
             // For cross-level changes (property ↔ org), refetch all users
-            const ORG_LEVEL_ROLES = ['org_super_admin', 'ops_super_admin', 'procurement', 'accounts', 'hr', 'hr_head', 'tech', 'it', 'design'];
+            const ORG_LEVEL_ROLES = ['org_super_admin', 'ops_super_admin', 'procurement', 'accounts', 'hr', 'hr_head', 'tech', 'it', 'design', 'legal'];
             const wasPropertyLevel = !!user?.propertyRole && !user?.orgRole;
             const wasOrgLevel = !!user?.orgRole;
             const isNowOrgLevel = ORG_LEVEL_ROLES.includes(newRole);
@@ -603,6 +603,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
             'tech',
             'it',
             'design',
+            'legal',
             'sales',
             'bd_rep',
             'vendor',
@@ -627,6 +628,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
         if (lower === 'tech') return 'Tech';
         if (lower === 'it') return 'IT';
         if (lower === 'design') return 'Design';
+        if (lower === 'legal') return 'Legal';
         if (lower === 'sales' || lower === 'sales_executive') return 'Sales / CRM';
         if (lower === 'bd_rep' || lower === 'bd_admin' || lower === 'bd_super_admin') return 'Business Development';
         if (lower === 'security') return 'Security / Front Desk';

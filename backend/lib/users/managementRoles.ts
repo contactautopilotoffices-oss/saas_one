@@ -25,5 +25,5 @@ export function effectiveUserRole(orgRole?: string | null, propertyRole?: string
 }
 
 export function isOrganizationWideUserRole(role: string): boolean {
-    return ['org_super_admin', 'ops_super_admin', 'procurement', 'accounts', 'hr', 'hr_head', 'super_tenant', 'tech', 'it', 'design', 'bd_rep', 'bd_admin'].includes(role);
+    return ['org_super_admin', 'ops_super_admin', 'procurement', 'accounts', 'hr', 'hr_head', 'super_tenant', 'tech', 'it', 'design', 'legal', 'bd_rep', 'bd_admin'].includes(role);
 }

@@ -233,9 +233,9 @@ const UnifiedDashboard = () => {
         return <TechDashboard />;
     }
 
-    // IT and Design consoles (owner 2026-10-28): Meeting Room, Grievances, Task Manager, Feedback, Settings, Profile;
+    // IT, Design and Legal consoles (owner 2026-10-28; Legal 2026-12-18): Meeting Room, Grievances, Task Manager, Feedback, Settings, Profile;
     // IT also gets Assets
-    if (role === 'it' || role === 'design') {
+    if (role === 'it' || role === 'design' || role === 'legal') {
         return <DepartmentConsole department={role} />;
     }
 

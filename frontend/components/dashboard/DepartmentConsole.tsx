@@ -23,7 +23,7 @@ import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
 import TabLoading from './TabLoading';
 
 /**
- * IT and Design consoles (owner 2026-10-28): each team's own dashboard after sign-in. One component, configured per
+ * IT, Design and Legal consoles (owner 2026-10-28; Legal 2026-12-18): each team's own dashboard after sign-in. One component, configured per
  * department, so the two stay identical except for the tabs each team gets (IT also has Assets). Every tab reuses the
  * screen the rest of the app already uses; nothing here is IT- or Design-specific logic.
  * The HR policy chatbot is mounted app-wide (app/layout.tsx) and already admits these roles.
@@ -46,7 +46,7 @@ const MeetingsTab = dynamic(() => import('@/frontend/components/task-manager/mee
 const TicketsView = dynamic(() => import('./TicketsView'), { loading: TabLoading });
 const TicketCreateModal = dynamic(() => import('@/frontend/components/tickets/TicketCreateModal'), { loading: () => null });
 
-export type ConsoleDepartment = 'it' | 'design';
+export type ConsoleDepartment = 'it' | 'design' | 'legal';
 
 type ConsoleTab = 'tasks' | 'assets' | 'requests' | 'meeting_room' | 'meeting_assistant' | 'grievance' | 'files' | 'settings' | 'profile';
 
@@ -75,6 +75,18 @@ const DEPARTMENTS: Record<ConsoleDepartment, { name: string; work: NavItem[]; ca
             { id: 'tasks', label: 'Task Manager', icon: ClipboardList, group: 'work' },
             { id: 'meeting_assistant', label: 'Meeting Assistant', icon: Mic, group: 'work' },
             { id: 'files', label: 'Files', icon: FolderOpen, group: 'work' },
+        ],
+    },
+    // Owner 2026-12-18: the Design console for the Legal team, without Files (that drive is shared with the Tech team).
+    // Its Meeting Assistant has its own 'legal' meetings.
+    legal: {
+        name: 'Legal',
+        canRaiseTickets: true,
+        work: [
+            { id: 'meeting_room', label: 'Meeting Room', icon: DoorOpen, group: 'ops' },
+            { id: 'grievance', label: 'Grievances', icon: ShieldCheck, group: 'people' },
+            { id: 'tasks', label: 'Task Manager', icon: ClipboardList, group: 'work' },
+            { id: 'meeting_assistant', label: 'Meeting Assistant', icon: Mic, group: 'work' },
         ],
     },
 };
@@ -127,6 +139,17 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
     const [showSignOut, setShowSignOut] = useState(false);
     const [showFeedback, setShowFeedback] = useState(false);
     const [showTicketCreate, setShowTicketCreate] = useState(false);
+    // The signed-in person's designation from their employee profile (the same /api/users/profile Settings reads)
+    const [designation, setDesignation] = useState<string | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        fetch('/api/users/profile')
+            .then(res => (res.ok ? res.json() : null))
+            .then(data => { if (!cancelled) setDesignation(typeof data?.designation === 'string' && data.designation.trim() ? data.designation.trim() : null); })
+            .catch(() => { /* the profile card falls back to the department name */ });
+        return () => { cancelled = true; };
+    }, [user?.id]);
 
     useEffect(() => {
         if (!orgId) return;
@@ -303,7 +326,7 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
                         />
                     )}
                     {activeTab === 'meeting_room' && <BookMeetingRoom />}
-                    {assistantOpened && <div className={activeTab === 'meeting_assistant' ? '' : 'hidden'}><MeetingsTab space="design" /></div>}
+                    {assistantOpened && <div className={activeTab === 'meeting_assistant' ? '' : 'hidden'}><MeetingsTab space={department === 'legal' ? 'legal' : 'design'} /></div>}
                     {activeTab === 'grievance' && org && <HRTicketsContent orgId={org.id} />}
                     {activeTab === 'files' && org && <FilesTab orgId={org.id} team="design" />}
                     {activeTab === 'settings' && <SettingsView />}
@@ -317,9 +340,10 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
                                             : <span className="text-4xl font-black text-white">{fullName[0]?.toUpperCase()}</span>}
                                     </div>
                                     <span className="rounded-full bg-amber-500 px-4 py-1.5 text-xs font-black uppercase tracking-wider text-slate-900">{dept.name}</span>
+                                    {designation && <p className="mt-3 text-sm font-semibold text-white/80">{designation}</p>}
                                 </div>
                                 <dl className="space-y-1 p-8">
-                                    {([['Name', fullName], ['Email', user?.email || '—'], ['Organisation', org?.name || '—']] as const).map(([k, v]) => (
+                                    {([['Name', fullName], ['Designation', designation || '—'], ['Email', user?.email || '—'], ['Organisation', org?.name || '—']] as const).map(([k, v]) => (
                                         <div key={k} className="flex items-center justify-between gap-4 border-b border-slate-100 py-3 last:border-0">
                                             <dt className="text-xs font-bold uppercase tracking-wider text-slate-500">{k}</dt>
                                             <dd className="truncate text-sm font-semibold text-slate-900">{v}</dd>
