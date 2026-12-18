@@ -2,6 +2,7 @@
 import { SkeletonTableRows } from '@/frontend/components/ui/Skeleton';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
+import PersonIdentity from '@/frontend/components/shared/PersonIdentity';
 import { CheckCircle2, ChevronDown, XCircle, Banknote, Trash2, ExternalLink } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { Button } from '@/frontend/components/ui/button';
@@ -186,7 +187,7 @@ function EarlierClaims({ orgId }: { orgId: string }) {
                                         )}
                                     </td>
                                     <td className="text-xs text-text-secondary">{r.property?.name || '—'}</td>
-                                    <td className="text-xs font-medium text-text-primary">{r.requester?.full_name || r.requester?.email || '—'}</td>
+                                    <td className="text-xs font-medium text-text-primary"><PersonIdentity userId={r.requester?.id} name={r.requester?.full_name || r.requester?.email || '—'} /></td>
                                     <td className="text-xs text-text-secondary whitespace-nowrap">{r.expense_date}</td>
                                     <td className="font-semibold tabular-nums whitespace-nowrap">{inr(r.amount)}</td>
                                     <td>

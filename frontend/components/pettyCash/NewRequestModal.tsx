@@ -12,6 +12,7 @@ export default function NewRequestModal({
     routes = [],
     departments = [],
     departmentRoutes = [],
+    defaultDepartment,
     canSubmit = true,
     blocker,
     onClose,
@@ -23,13 +24,15 @@ export default function NewRequestModal({
     routes?: Route[];
     departments?: Department[];
     departmentRoutes?: DepartmentRoute[];
+    /** The requester's own department from HR; pre-selected, and they can still pick another. */
+    defaultDepartment?: string | null;
     canSubmit?: boolean;
     blocker?: string | null;
     onClose: () => void;
     onCreated: () => void;
 }) {
     const [property, setProperty] = useState(properties.length === 1 ? properties[0].id : '');
-    const [department, setDepartment] = useState('');
+    const [department, setDepartment] = useState(defaultDepartment && departments.some(d => d.name === defaultDepartment) ? defaultDepartment : '');
     const [proofs, setProofs] = useState<Upload[]>([]);
     const [uploading, setUploading] = useState(false);
     const [busy, setBusy] = useState(false);

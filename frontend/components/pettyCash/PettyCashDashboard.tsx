@@ -7,6 +7,7 @@ import { useAuth } from '@/frontend/context/AuthContext';
 import PettyCashStyles from './PettyCashStyles';
 import { inr, PC_PAYMENT_MODES, PC_STATUS_META } from '@/frontend/lib/pettyCash/roles';
 import NewRequestModal from './NewRequestModal';
+import PersonIdentity, { PETTY_CASH_IDENTITY_ENDPOINT } from '@/frontend/components/shared/PersonIdentity';
 import WorkflowRequestDetail from './WorkflowRequestDetail';
 import PropertyRoutingSettings from './PropertyRoutingSettings';
 import ExpenseHistory from './ExpenseHistory';
@@ -314,12 +315,12 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                 const percentSpent = advancePaid > 0 ? Math.min(100, Math.round((spentAmt / advancePaid) * 100)) : 0;
                                 const can = rowCan(r);
                                 const stepHint = r.status === 'submitted' ? isDirectApproval(r) ? 'Step 1/4: Allocate & approve' : 'Step 1/4: With Allocator' : r.status === 'pending_approval' ? 'Step 2/4: With Approver' : r.status === 'approved' ? 'Step 3/4: Ready for Payment' : r.status === 'paid' ? 'Step 4/4: Cash Active' : r.status === 'settlement_submitted' ? 'Reviewing Bills' : '';
-                                const actor = r.status === 'submitted' ? { role: isDirectApproval(r) ? 'Allocator & Approver' : 'Allocator', name: r.assigned_allocator?.full_name || 'Assigned Allocator' }
-                                    : r.status === 'pending_approval' ? { role: 'Approver', name: r.assigned_approver?.full_name || 'Assigned Approver' }
-                                    : r.status === 'approved' ? { role: 'Disbursement', name: 'Treasury / Finance' }
-                                    : r.status === 'paid' ? { role: 'Custodian', name: r.requester?.full_name || 'Requester' }
-                                    : r.status === 'sent_back' && r.sent_back_stage === 'approval' ? { role: 'Allocator (Reallocate)', name: r.assigned_allocator?.full_name || 'Assigned Allocator', warn: true }
-                                    : r.status === 'sent_back' ? { role: 'Requester (Revise)', name: r.requester?.full_name || 'Requester', warn: true }
+                                const actor = r.status === 'submitted' ? { role: isDirectApproval(r) ? 'Allocator & Approver' : 'Allocator', name: r.assigned_allocator?.full_name || 'Assigned Allocator', id: r.assigned_allocator_id }
+                                    : r.status === 'pending_approval' ? { role: 'Approver', name: r.assigned_approver?.full_name || 'Assigned Approver', id: r.assigned_approver_id }
+                                    : r.status === 'approved' ? { role: 'Disbursement', name: 'Treasury / Finance', id: null }
+                                    : r.status === 'paid' ? { role: 'Custodian', name: r.requester?.full_name || 'Requester', id: r.requester_id }
+                                    : r.status === 'sent_back' && r.sent_back_stage === 'approval' ? { role: 'Allocator (Reallocate)', name: r.assigned_allocator?.full_name || 'Assigned Allocator', id: r.assigned_allocator_id, warn: true }
+                                    : r.status === 'sent_back' ? { role: 'Requester (Revise)', name: r.requester?.full_name || 'Requester', id: r.requester_id, warn: true }
                                     : null;
 
                                 return (
@@ -336,7 +337,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                         </td>
                                     ) : (
                                         <td className="whitespace-nowrap">
-                                            <span className="block font-medium">{r.requester?.full_name || r.requester?.email || '—'}</span>
+                                            <span className="block font-medium"><PersonIdentity endpoint={PETTY_CASH_IDENTITY_ENDPOINT} userId={r.requester_id} name={r.requester?.full_name || r.requester?.email || '—'} orgId={orgId} /></span>
                                             <span className="pc-l2">{[r.department, r.property?.name].filter(Boolean).join(' · ') || '—'}</span>
                                         </td>
                                     )}
@@ -379,7 +380,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                         <td className="whitespace-nowrap">
                                             {actor ? (<>
                                                 <span className={`block font-medium ${actor.warn ? 'text-amber-700 dark:text-amber-400' : ''}`}>{actor.role}</span>
-                                                <span className="pc-l2">{actor.name}</span>
+                                                <span className="pc-l2"><PersonIdentity endpoint={PETTY_CASH_IDENTITY_ENDPOINT} userId={actor.id} name={actor.name} orgId={orgId} /></span>
                                             </>) : (
                                                 <span>{r.assigned_approver?.full_name || r.assigned_approver?.email || '—'}</span>
                                             )}
@@ -415,7 +416,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                     </div>
                 </section>
             </>}
-            {showNew && context && <NewRequestModal open properties={context.properties} organizationId={orgId} routes={context.routes} departments={context.departments} departmentRoutes={context.department_routes} canSubmit={context.wallet.can_request} blocker={context.wallet.blocker} onClose={() => setShowNew(false)} onCreated={() => { setShowNew(false); void refresh(); }} />}
+            {showNew && context && <NewRequestModal open properties={context.properties} organizationId={orgId} routes={context.routes} departments={context.departments} departmentRoutes={context.department_routes} defaultDepartment={context.requester_department} canSubmit={context.wallet.can_request} blocker={context.wallet.blocker} onClose={() => setShowNew(false)} onCreated={() => { setShowNew(false); void refresh(); }} />}
         </>}
         </>
         )}

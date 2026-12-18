@@ -6,6 +6,7 @@ import Skeleton from '@/frontend/components/ui/Skeleton';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useDataCache } from '@/frontend/context/DataCacheContext';
 import { History, User, Calendar, CheckCircle2, Clock, Trash2, Play, Eye, AlertTriangle, Square, LayoutGrid, Timer, XCircle, ChevronDown, ChevronUp, Download, FileText, ChevronRight, Search, X } from 'lucide-react';
+import PersonIdentity from '@/frontend/components/shared/PersonIdentity';
 
 interface SOPCompletionHistoryProps {
     propertyId?: string;
@@ -953,7 +954,7 @@ const SOPCompletionHistory: React.FC<SOPCompletionHistoryProps> = ({ propertyId,
                                                         <User size={10} />
                                                         {(() => {
                                                             const userData = Array.isArray(c.user) ? c.user[0] : c.user;
-                                                            return userData?.full_name?.split(' ')[0] || 'Staff';
+                                                            return <PersonIdentity userId={c.completed_by} name={userData?.full_name?.split(' ')[0] || 'Staff'} />;
                                                         })()}
                                                     </div>
                                                 </div>

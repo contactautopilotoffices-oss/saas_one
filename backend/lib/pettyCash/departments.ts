@@ -31,3 +31,21 @@ export const DEPARTMENT_ROUTING_OFF = 'Department routing is not switched on for
 export const departmentRoutingMissing = (error: { code?: string; message: string }) => error.code === 'PGRST202' || tableMissing(error) || /pc_(set|remove)_department_routing/.test(error.message);
 /** The company department list (shared with HR and Task Manager). */
 export const activeDepartments = () => supabaseAdmin.from('departments').select('id,name').eq('is_active', true).order('name');
+/** The user's HR profile department fields, read to pre-fill a new petty cash request. */
+export const hrDepartmentOf = (userId: string) =>
+    supabaseAdmin.from('employee_profiles').select('department,department_id').eq('user_id', userId).or('is_active.eq.true,is_active.is.null').limit(5);
+/**
+ * The requester's own department as one of the active department names, matched by department_id and then by name.
+ * Null when the user has no HR profile or it names no active department; the form then asks them to choose.
+ */
+export function matchHrDepartment(profiles: { department?: string | null; department_id?: string | null }[] | null, departments: { id: string; name: string }[] | null): string | null {
+    const active = departments || [];
+    for (const p of profiles || []) {
+        const byId = p.department_id ? active.find(d => d.id === p.department_id) : undefined;
+        if (byId) return byId.name;
+        const text = (p.department || '').trim().toLowerCase();
+        const byName = text ? active.find(d => d.name.trim().toLowerCase() === text) : undefined;
+        if (byName) return byName.name;
+    }
+    return null;
+}

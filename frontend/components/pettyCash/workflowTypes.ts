@@ -11,6 +11,8 @@ type Person = { id: string; full_name: string; email: string };
 export interface DepartmentRoute { department_id: string; property_id: string | null; allocator_id: string; approver_id: string; allocator?: Person | null; approver?: Person | null }
 export interface Context {
     departments?: Department[]; department_routes?: DepartmentRoute[];
+    /** The signed-in user's own department from their HR profile, when it is an active department. Pre-fills a new request. */
+    requester_department?: string | null;
     /** false until sql/petty_cash_department_routing.sql has been run on the database. */
     department_routing_ready?: boolean;
     counts?: Partial<Record<'mine'|'expenses'|'allocations'|'approvals'|'assigned'|'disbursements'|'reconciliation'|'all',number>> | null; counts_error?: string | null;
@@ -28,6 +30,19 @@ export function departmentRouteFor(context: Pick<Context, 'departments' | 'depar
 export function departmentNames(departments: Department[] | undefined, current?: string | null): string[] {
     const names = departments?.length ? departments.map(d => d.name) : PC_DEPARTMENTS;
     return current && !names.includes(current) ? [current, ...names] : names;
+}
+/**
+ * Which setup put these people on the request: the department rule, the property routing, or a manual reassignment.
+ * Compared with today's setup, so a rule changed after submission shows as "differs from current routing".
+ */
+export function routingSource(context: Pick<Context, 'departments' | 'department_routes' | 'routes'>, r: Pick<PettyCashRequest, 'department' | 'property_id' | 'assigned_allocator_id' | 'assigned_approver_id' | 'property'>): string {
+    const dept = departmentRouteFor(context, r.department || '', r.property_id);
+    if (dept && dept.allocator_id === r.assigned_allocator_id && dept.approver_id === r.assigned_approver_id)
+        return `${r.department} department rule (${dept.property_id ? 'this property' : 'all properties'})`;
+    const property = (kind: Route['kind']) => context.routes.find(x => x.property_id === r.property_id && x.kind === kind)?.user_id;
+    if (!dept && property('allocator') === r.assigned_allocator_id && property('approver') === r.assigned_approver_id)
+        return `Property routing for ${r.property?.name || 'this property'}`;
+    return 'Reassigned by hand, or the routing changed after it was submitted';
 }
 /** One person in both roles: allocating also approves. */
 export const isDirectApproval = (r?: Pick<PettyCashRequest, 'assigned_allocator_id' | 'assigned_approver_id'> | null) => !!r?.assigned_allocator_id && r.assigned_allocator_id === r.assigned_approver_id;

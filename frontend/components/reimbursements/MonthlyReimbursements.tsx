@@ -11,7 +11,8 @@ import { pcJson, pettyCashToday, type Upload } from '@/frontend/components/petty
 import { amountInPaise, categories, MAX_BILL_BYTES, monthSchema, type Claim, type EvidenceChange, type Expense, type ManagerOption, type PropertyOption, type RoutePreview } from '@/frontend/lib/reimbursements/monthly';
 import { copyExpenses, expenseColumns, pasteExpenses } from '@/frontend/lib/reimbursements/clipboard';
 import { claimRef } from '@/frontend/lib/notifications/reimbursementTemplates';
-import { ApprovalTracker, BackLink, claimMonthLabel, claimTotal, day, DecisionPanel, FilterChips, inr, MyClaimsTable, routeSourceText, StatusChip, TeamClaimsTable, whereNow, type ListedClaim } from './ClaimProgress';
+import PersonIdentity from '@/frontend/components/shared/PersonIdentity';
+import { ApprovalTracker, BackLink, claimMonthLabel, claimTotal, day, DecisionPanel, FilterChips, inr, MyClaimsTable, People, routeSourceText, StatusChip, TeamClaimsTable, whereNow, type ListedClaim } from './ClaimProgress';
 import ReimbursementApprovalSetup from './ReimbursementApprovalSetup';
 import ReimbursementClaimVisibility from './ReimbursementClaimVisibility';
 import ExpenseEvidence from './ExpenseEvidence';
@@ -198,17 +199,17 @@ function StatusBanner({ claim, own }: { claim: ListedClaim; own: boolean }) {
         text = own ? 'Your approver asked for supporting documents. Read the notes and upload the requested files below.'
             : 'This step is waiting for the submitter to upload the requested documents.';
     } else if (claim.status === 'submitted') {
-        const who = step?.approvers?.map(person => person.full_name).join(' or ');
-        text = <><strong>Waiting for {who || step?.name || 'approval'}</strong>{who && step ? ` (${step.name})` : ''}, step {current + 1} of {steps.length || 1}.
+        const hasApprovers = !!step?.approvers?.length;
+        text = <><strong>Waiting for {hasApprovers ? <People people={step?.approvers} joiner=" or " /> : step?.name || 'approval'}</strong>{hasApprovers && step ? ` (${step.name})` : ''}, step {current + 1} of {steps.length || 1}.
             {' '}{after.length ? `After that it goes to ${after.join(', then ')}, then payment.` : 'After that it goes for payment.'}
             {own && ' You can’t edit it while it’s in review.'}</>;
     } else if (claim.status === 'approved') {
-        text = <><strong>All approval steps are done.</strong> Waiting for {claim.payers?.length ? claim.payers.map(person => person.full_name).join(' or ') : 'Accounts'} to transfer the money and mark it paid.</>;
+        text = <><strong>All approval steps are done.</strong> Waiting for {claim.payers?.length ? <People people={claim.payers} joiner=" or " /> : 'Accounts'} to transfer the money and mark it paid.</>;
     } else if (claim.status === 'rejected') {
         const now = whereNow(claim);
         text = <><strong>{now.main}.</strong>{claim.rejection_reason ? ` Reason: ${claim.rejection_reason}` : ''}</>;
     } else if (claim.status === 'paid') {
-        text = <><strong>Paid{claim.paid_by_user?.full_name ? ` by ${claim.paid_by_user.full_name}` : ''}</strong>{claim.paid_at ? ` on ${day(claim.paid_at)}` : ''}.</>;
+        text = <><strong>Paid{claim.paid_by_user?.full_name ? <> by <PersonIdentity userId={claim.paid_by_user.id} name={claim.paid_by_user.full_name} /></> : ''}</strong>{claim.paid_at ? ` on ${day(claim.paid_at)}` : ''}.</>;
     } else text = <>This claim is still a draft and has not been sent for approval.</>;
     return <div role="status" className={cn('flex items-start gap-3 rounded-[12px] border px-5 py-3.5 text-sm', tone)}>
         <Icon className="mt-0.5 size-5 shrink-0" /><p className="min-w-0 flex-1">{text}</p>
@@ -539,7 +540,7 @@ export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
             <header className="flex flex-wrap items-end justify-between gap-4">
                 <div>
                     <div className="flex flex-wrap items-center gap-2.5">
-                        <h2 className="text-2xl font-extrabold tracking-tight text-text-primary">{own ? `${claimMonthLabel(claim.month)} claim` : `${claim.requester?.full_name || 'Employee'} · ${claimMonthLabel(claim.month)}`}</h2>
+                        <h2 className="text-2xl font-extrabold tracking-tight text-text-primary">{own ? `${claimMonthLabel(claim.month)} claim` : <><PersonIdentity userId={claim.requester_id} name={claim.requester?.full_name || 'Employee'} /> · {claimMonthLabel(claim.month)}</>}</h2>
                         <StatusChip status={claim.status} className="px-3 py-1 text-[13px]" />
                     </div>
                     <p className="mt-1 text-sm text-text-secondary">
@@ -659,12 +660,12 @@ export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
                                 </select>
                                 <span>{managers.some(option => option.is_default) ? 'Your reporting manager from HR. Change it only if someone else should approve.' : 'HR hasn’t set your reporting manager, so choose who approves.'}</span>
                             </label>
-                            : <span className="text-[13px] text-text-secondary">{step.people.length > 1 ? 'Any one of ' : ''}{step.people.map(person => person.full_name).join(', ') || 'Not assigned yet'}</span>}
+                            : <span className="text-[13px] text-text-secondary">{step.people.length > 1 ? 'Any one of ' : ''}{step.people.length ? <People people={step.people} /> : 'Not assigned yet'}</span>}
                     </li>)}
                     <li className="flex flex-col gap-2 rounded-[var(--radius-md)] border border-border bg-surface-elevated p-4">
                         <span className="text-xs font-bold tracking-wide text-text-secondary">THEN</span>
                         <span className="text-[15px] font-bold text-text-primary">Payment</span>
-                        <span className="text-[13px] text-text-secondary">{route.payers.length ? route.payers.map(person => person.full_name).join(' or ') : 'The Accounts team'} transfers the money and marks it paid</span>
+                        <span className="text-[13px] text-text-secondary">{route.payers.length ? <People people={route.payers} joiner=" or " /> : 'The Accounts team'} transfers the money and marks it paid</span>
                     </li>
                 </ol>}
                 <div className="flex flex-wrap items-center justify-end gap-2">

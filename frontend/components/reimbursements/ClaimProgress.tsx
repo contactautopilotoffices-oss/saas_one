@@ -5,6 +5,7 @@ import { Banknote, Check, ChevronLeft, Clock, Send, UserRound, Users, X } from '
 import { cn } from '@/backend/lib/utils';
 import { Button } from '@/frontend/components/ui/button';
 import { claimRef } from '@/frontend/lib/notifications/reimbursementTemplates';
+import PersonIdentity from '@/frontend/components/shared/PersonIdentity';
 import { amountInPaise, type Claim, type ClaimStep, type Person, type RoutePreview } from '@/frontend/lib/reimbursements/monthly';
 
 export type ListedClaim = Claim & { can_pay?: boolean; my_turn?: boolean };
@@ -17,7 +18,9 @@ const monthFormat = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'num
 export const day = (value?: string | null) => value ? dayFormat.format(new Date(value)) : '';
 const when = (value?: string | null) => value ? timeFormat.format(new Date(value)) : '';
 export const claimMonthLabel = (month: string) => monthFormat.format(new Date(`${month.slice(0, 7)}-01T00:00:00Z`));
-const names = (people?: Person[]) => (people ?? []).map(person => person.full_name).join(', ');
+/** People's names, each clickable to show who they are. */
+export const People = ({ people, joiner = ', ' }: { people?: Person[]; joiner?: string }) =>
+    <>{(people ?? []).map((person, index) => <span key={person.id}>{index ? joiner : ''}<PersonIdentity userId={person.id} name={person.full_name} /></span>)}</>;
 export const initials = (name?: string | null) => (name || 'Employee').split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]?.toUpperCase()).join('');
 const thClass = 'px-4 py-3 text-xs font-medium text-[var(--reimb-table-text)]';
 const rowClass = 'cursor-pointer transition-colors hover:bg-surface-elevated/60 [&>*]:border-t [&>*]:border-[var(--reimb-divider)] [&>*]:py-4';
@@ -59,18 +62,18 @@ export function whereNow(claim: ListedClaim): { main: ReactNode; sub: string; to
         case 'draft': return { main: 'Not submitted yet', sub: `${claim.expenses.length} ${claim.expenses.length === 1 ? 'expense' : 'expenses'} saved as a draft` };
         case 'submitted': return {
             main: claim.expense_evidence_requests?.some(item => !item.response) ? 'Supporting documents requested'
-                : <>Waiting for <strong>{step?.name || 'approval'}</strong>{step?.approvers?.length ? ` (${names(step.approvers)})` : ''}</>,
+                : <>Waiting for <strong>{step?.name || 'approval'}</strong>{step?.approvers?.length ? <> (<People people={step.approvers} />)</> : ''}</>,
             sub: `Step ${(claim.current_step ?? 0) + 1} of ${steps.length || 1}${waitingSince(claim) ? ` · since ${day(waitingSince(claim))}` : ''}`,
         };
         case 'approved': return {
-            main: <>Waiting for <strong>payment</strong> by {claim.payers?.length ? names(claim.payers) : 'Accounts'}</>,
+            main: <>Waiting for <strong>payment</strong> by {claim.payers?.length ? <People people={claim.payers} /> : 'Accounts'}</>,
             sub: `All ${steps.length} step${steps.length === 1 ? '' : 's'} approved${waitingSince(claim) ? ` · ${day(waitingSince(claim))}` : ''}`,
         };
         case 'rejected': return {
-            main: <>Rejected{step ? <> at <strong>{step.name}</strong></> : ''}{step?.acted_by_name ? ` by ${step.acted_by_name}` : ''}</>,
+            main: <>Rejected{step ? <> at <strong>{step.name}</strong></> : ''}{step?.acted_by_name ? <> by <PersonIdentity userId={step.acted_by} name={step.acted_by_name} /></> : ''}</>,
             sub: claim.rejection_reason ? `“${claim.rejection_reason}”` : '', tone: 'bad',
         };
-        default: return { main: `Paid${claim.paid_by_user?.full_name ? ` by ${claim.paid_by_user.full_name}` : ''}`, sub: day(claim.paid_at) };
+        default: return { main: <>Paid{claim.paid_by_user?.full_name ? <> by <PersonIdentity userId={claim.paid_by_user.id} name={claim.paid_by_user.full_name} /></> : ''}</>, sub: day(claim.paid_at) };
     }
 }
 
@@ -153,7 +156,7 @@ export function TeamClaimsTable({ claims, onOpen }: { claims: ListedClaim[]; onO
                         <th scope="row" className="pl-5 pr-4 font-normal">
                             <div className="flex items-center gap-2.5">
                                 <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/10 text-[13px] font-bold text-primary">{initials(claim.requester?.full_name)}</span>
-                                <div className="min-w-0"><div className="truncate font-bold text-text-primary">{claim.requester?.full_name || 'Employee'}</div>
+                                <div className="min-w-0"><div className="truncate font-bold text-text-primary"><PersonIdentity userId={claim.requester_id} name={claim.requester?.full_name || 'Employee'} /></div>
                                     {claim.property?.name && <div className="truncate text-xs text-text-secondary">{claim.property.name}</div>}</div>
                             </div>
                         </th>
@@ -175,7 +178,7 @@ export function TeamClaimsTable({ claims, onOpen }: { claims: ListedClaim[]; onO
     </div>;
 }
 
-type Node = { key: string; title: ReactNode; who: string; state: 'done' | 'current' | 'todo' | 'failed'; note?: ReactNode; icon: typeof Clock };
+type Node = { key: string; title: ReactNode; who: ReactNode; state: 'done' | 'current' | 'todo' | 'failed'; note?: ReactNode; icon: typeof Clock };
 
 function Timeline({ nodes }: { nodes: Node[] }) {
     return <ol className="relative">
@@ -207,7 +210,7 @@ export function ApprovalTracker({ claim, viewerId }: { claim: ListedClaim; viewe
     const steps: ClaimStep[] = claim.approval_steps ?? [];
     const nodes: Node[] = [{
         key: 'submitted', icon: Send, state: claim.status === 'draft' ? 'todo' : 'done',
-        title: 'Submitted', who: `${claim.requester_id === viewerId ? 'By you' : claim.requester?.full_name || 'Employee'}${claim.submitted_at ? ` · ${when(claim.submitted_at)}` : ''}`,
+        title: 'Submitted', who: <>{claim.requester_id === viewerId ? 'By you' : <PersonIdentity userId={claim.requester_id} name={claim.requester?.full_name || 'Employee'} />}{claim.submitted_at ? ` · ${when(claim.submitted_at)}` : ''}</>,
     }];
     steps.forEach((step, index) => {
         const state: Node['state'] = step.status === 'approved' ? 'done' : step.status === 'rejected' ? 'failed'
@@ -216,8 +219,8 @@ export function ApprovalTracker({ claim, viewerId }: { claim: ListedClaim; viewe
         nodes.push({
             key: `step-${index}`, icon: step.type === 'manager' ? UserRound : Users, state,
             title: <>Step {index + 1} · {step.name}{mine && <span className="text-amber-700 dark:text-amber-300"> · you</span>}</>,
-            who: step.acted_by_name ? `${step.status === 'rejected' ? 'Rejected' : 'Approved'} by ${step.acted_by_name} · ${when(step.acted_at)}`
-                : `${(step.approvers?.length ?? 0) > 1 ? 'Any one of ' : ''}${names(step.approvers) || 'Not assigned'}`,
+            who: step.acted_by_name ? <>{step.status === 'rejected' ? 'Rejected' : 'Approved'} by <PersonIdentity userId={step.acted_by} name={step.acted_by_name} /> · {when(step.acted_at)}</>
+                : <>{(step.approvers?.length ?? 0) > 1 ? 'Any one of ' : ''}{step.approvers?.length ? <People people={step.approvers} /> : 'Not assigned'}</>,
             note: step.remarks ? <span className={cn('inline-block rounded-[var(--radius-sm)] px-2 py-1', step.status === 'rejected' ? 'bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300' : 'bg-surface-elevated text-text-secondary')}>“{step.remarks}”</span> : undefined,
         });
     });
@@ -226,8 +229,8 @@ export function ApprovalTracker({ claim, viewerId }: { claim: ListedClaim; viewe
         state: claim.status === 'paid' ? 'done' : claim.status === 'approved' ? 'current' : 'todo',
         title: 'Payment',
         who: claim.status === 'paid'
-            ? `Paid by ${claim.paid_by_user?.full_name || 'Accounts'}${claim.paid_at ? ` · ${when(claim.paid_at)}` : ''}`
-            : `${claim.payers?.length ? names(claim.payers) : 'Accounts team'} marks it paid after transfer`,
+            ? <>Paid by {claim.paid_by_user?.full_name ? <PersonIdentity userId={claim.paid_by_user.id} name={claim.paid_by_user.full_name} /> : 'Accounts'}{claim.paid_at ? ` · ${when(claim.paid_at)}` : ''}</>
+            : <>{claim.payers?.length ? <People people={claim.payers} joiner=", " /> : 'Accounts team'} marks it paid after transfer</>,
     });
     return <Timeline nodes={nodes} />;
 }

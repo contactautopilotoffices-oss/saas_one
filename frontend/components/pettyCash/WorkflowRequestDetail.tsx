@@ -7,7 +7,8 @@ import ProofUpload from './ProofUpload';
 import ExpenseForm from './ExpenseForm';
 import ExpenseTable from './ExpenseTable';
 import ReassignmentFields from './ReassignmentFields';
-import { departmentNames, isDirectApproval, pcFetch, pcJson, pettyCashDate, pettyCashStampDate, pettyCashToday, type Context, type Detail, type Upload, type Expense } from './workflowTypes';
+import PersonIdentity, { PETTY_CASH_IDENTITY_ENDPOINT } from '@/frontend/components/shared/PersonIdentity';
+import { departmentNames, isDirectApproval, routingSource, pcFetch, pcJson, pettyCashDate, pettyCashStampDate, pettyCashToday, type Context, type Detail, type Upload, type Expense } from './workflowTypes';
 import {
     Clock,
     CreditCard,
@@ -197,6 +198,7 @@ export default function WorkflowRequestDetail({
             id: 'requested',
             title: '1. Submitted',
             actorName: r?.requester?.full_name || 'Requester',
+            actorId: r?.requester_id,
             meta: r?.created_at ? `Requested ${pettyCashStampDate(r.created_at)}` : 'Pending',
             isDone: status !== 'draft',
             isActive: status === 'draft',
@@ -207,6 +209,7 @@ export default function WorkflowRequestDetail({
             id: 'allocated',
             title: '2. Allocated',
             actorName: r?.assigned_allocator?.full_name || 'Allocator',
+            actorId: r?.assigned_allocator_id,
             meta: stageMeta(r?.allocated_at, r?.allocated_amount),
             isDone: ['pending_approval', 'approved', 'paid', 'settlement_submitted', 'closed'].includes(status),
             isActive: status === 'submitted',
@@ -217,6 +220,7 @@ export default function WorkflowRequestDetail({
             id: 'approved',
             title: '3. Approved',
             actorName: r?.assigned_approver?.full_name || 'Approver',
+            actorId: r?.assigned_approver_id,
             meta: stageMeta(r?.approved_at, r?.approved_amount),
             isDone: ['approved', 'paid', 'settlement_submitted', 'closed'].includes(status),
             isActive: status === 'pending_approval',
@@ -461,8 +465,9 @@ export default function WorkflowRequestDetail({
                             <dd className="break-words">{r?.purpose || 'No purpose description provided.'}</dd>
                             {r?.category && <><dt className="text-text-secondary">Category</dt><dd>{r.category}</dd></>}
                             {r?.department && <><dt className="text-text-secondary">Department</dt><dd>{r.department}</dd></>}
-                            {r?.assigned_allocator?.full_name && <><dt className="text-text-secondary">{direct ? 'Allocates & approves' : 'Allocator'}</dt><dd>{r.assigned_allocator.full_name}</dd></>}
-                            {!direct && r?.assigned_approver?.full_name && <><dt className="text-text-secondary">Approver</dt><dd>{r.assigned_approver.full_name}</dd></>}
+                            {r?.assigned_allocator?.full_name && <><dt className="text-text-secondary">{direct ? 'Allocates & approves' : 'Allocator'}</dt><dd><PersonIdentity endpoint={PETTY_CASH_IDENTITY_ENDPOINT} userId={r.assigned_allocator_id} name={r.assigned_allocator.full_name} orgId={context.organization_id} /></dd></>}
+                            {!direct && r?.assigned_approver?.full_name && <><dt className="text-text-secondary">Approver</dt><dd><PersonIdentity endpoint={PETTY_CASH_IDENTITY_ENDPOINT} userId={r.assigned_approver_id} name={r.assigned_approver.full_name} orgId={context.organization_id} /></dd></>}
+                            {r?.assigned_allocator_id && r.status !== 'draft' && <><dt className="text-text-secondary">Routed by</dt><dd>{routingSource(context, r)}</dd></>}
                             {r?.payment_ref && <><dt className="text-text-secondary">Payment Ref</dt><dd className="pc-mono break-all">{r.payment_ref}</dd></>}
                         </dl>
                     </section>
@@ -809,7 +814,7 @@ export default function WorkflowRequestDetail({
                                 <li key={stage.id} data-state={stage.isFailed ? 'failed' : stage.isDone ? 'done' : stage.isActive ? 'current' : 'todo'}>
                                     <span className="pc-dot" aria-hidden="true">{stage.isFailed ? '✕' : stage.isDone ? '✓' : stage.isActive ? '•' : '·'}</span>
                                     <div className="pc-step-t">{stage.title}{stage.isActive && <span className="pc-step-tag">Active</span>}</div>
-                                    <div className="pc-step-m">{stage.actorName}{stage.meta ? ` · ${stage.meta}` : ''}</div>
+                                    <div className="pc-step-m">{'actorId' in stage && stage.actorId ? <PersonIdentity endpoint={PETTY_CASH_IDENTITY_ENDPOINT} userId={stage.actorId} name={stage.actorName} orgId={context.organization_id} /> : stage.actorName}{stage.meta ? ` · ${stage.meta}` : ''}</div>
                                 </li>
                             ))}
                         </ol>

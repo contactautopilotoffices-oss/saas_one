@@ -17,6 +17,7 @@ import { playTickleSound } from '@/frontend/utils/sounds';
 import ImagePreviewModal from '@/frontend/components/shared/ImagePreviewModal';
 import VideoPreviewModal from '@/frontend/components/shared/VideoPreviewModal';
 import SOPCADOverlayView from '@/frontend/components/sop/SOPCADOverlayView';
+import PersonIdentity from '@/frontend/components/shared/PersonIdentity';
 
 
 interface SOPChecklistRunnerProps {
@@ -1383,7 +1384,7 @@ const SOPChecklistRunner: React.FC<SOPChecklistRunnerProps> = ({
                                         <div className="flex items-center gap-1 mt-0.5">
                                             <span className="text-[9px] font-black text-slate-400 uppercase tracking-widest flex items-center gap-1">
                                                 <div className="w-1 h-1 rounded-full bg-slate-300" />
-                                                By {completionItem?.checked_by_user?.full_name || userNames[completionItem?.checked_by] || 'Staff'}
+                                                By <PersonIdentity userId={completionItem?.checked_by} name={completionItem?.checked_by_user?.full_name || userNames[completionItem?.checked_by] || 'Staff'} />
                                             </span>
                                         </div>
                                     )}
