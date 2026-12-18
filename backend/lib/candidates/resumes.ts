@@ -328,7 +328,11 @@ export async function uploaderName(client: SupabaseClient, user: { id: string; e
   } catch {
     name = null;
   }
-  return cleanDevice(name) ?? cleanDevice((user.email ?? "").split("@")[0]);
+  return uploaderLabel(name, user.email);
+}
+
+function uploaderLabel(name: unknown, email?: string | null) {
+  return cleanDevice(name) ?? cleanDevice((email ?? "").split("@")[0]);
 }
 
 /** The uploader's name as stored: one line, at most 80 characters, or nothing. */
@@ -877,67 +881,16 @@ export async function updateResumeMetadata(client: SupabaseClient, orgId: string
 }
 
 /** Files, bytes and dates per laptop, in all, and how many are linked, unlinked, still being read or unreadable. */
-export async function resumeSummary(client: SupabaseClient, orgId: string): Promise<ResumeSummary> {
-  const base = () => client.from(TABLE).select("id", { count: "exact", head: true }).eq("organization_id", orgId).eq("status", "ready");
-  const ready = () => ({
-    not: (...args: Parameters<ReturnType<typeof base>["not"]>) => base().not(...args),
-    in: (...args: Parameters<ReturnType<typeof base>["in"]>) => base().in(...args),
-    select: (columns: string) => client.from(TABLE).select(columns).eq("organization_id", orgId).eq("status", "ready"),
+export async function resumeSummary(client: SupabaseClient, orgId: string, user?: { id: string; email?: string | null }): Promise<ResumeSummary> {
+  const { data, error } = await client.rpc("candidate_resume_summary_v2", {
+    p_organization_id: orgId, p_user_id: user?.id ?? null,
   });
-  const byStatus = (status: string) => client.from(TABLE).select("id", { count: "exact", head: true }).eq("organization_id", orgId).eq("status", status);
-  const [{ data, error }, linkedQ, pendingQ, unreadableQ, rejectedQ, otherQ, extractQ, scanQ] = await Promise.all([
-    client.rpc("candidate_resume_summary", { p_organization_id: orgId }),
-    ready().not("candidate_id", "is", null),
-    ready().in("text_status", ["pending", "working", "scan", "scanning"]),
-    ready().in("text_status", ["unreadable", "failed"]),
-    byStatus("rejected"),
-    byStatus("other"),
-    // Details still to be read: every file whose text is read or still being read (a file given up on never gets there).
-    base().in("text_status", ["pending", "working", "scan", "scanning", "ready"]).in("extract_status", ["pending", "working"]),
-    ready().in("text_status", ["scan", "scanning"]),
-  ]);
-  if (error) fail("count the resumes", error);
-  const problem = linkedQ.error ?? pendingQ.error ?? unreadableQ.error ?? rejectedQ.error ?? otherQ.error ?? extractQ.error ?? scanQ.error;
-  if (problem) fail("count the resumes", problem);
-  const rows = (data ?? []) as {
-    device_label: string | null;
-    file_count: number | string | bigint;
-    total_bytes: number | string | bigint;
-    oldest: string | Date | null;
-    newest: string | Date | null;
-  }[];
-  // Phase 3: when each laptop last uploaded (one small query per laptop; there are a handful).
-  const devices = await Promise.all(rows.slice(0, 50).map(async (r) => {
-    const last = r.device_label === null ? ready().select("created_at").is("device_label", null) : ready().select("created_at").eq("device_label", r.device_label);
-    const { data: lastRows, error: lastErr } = await last.order("created_at", { ascending: false }).limit(1);
-    if (lastErr) fail("count the resumes", lastErr);
-    return {
-      label: r.device_label,
-      count: Number(r.file_count) || 0,
-      bytes: Number(r.total_bytes) || 0,
-      oldest: iso(r.oldest),
-      newest: iso(r.newest),
-      lastUploadedAt: iso((lastRows as { created_at?: unknown }[] | null)?.[0]?.created_at),
-    };
-  }));
-  const dates = devices.flatMap((d) => [d.oldest, d.newest]).filter((d): d is string => Boolean(d)).sort();
-  const total = devices.reduce((n, d) => n + d.count, 0);
-  const linked = linkedQ.count ?? 0;
-  return {
-    total,
-    totalBytes: devices.reduce((n, d) => n + d.bytes, 0),
-    devices,
-    oldest: dates[0] ?? null,
-    newest: dates[dates.length - 1] ?? null,
-    linked,
-    unlinked: Math.max(0, total - linked),
-    textPending: pendingQ.count ?? 0,
-    scanPending: scanQ.count ?? 0,
-    unreadable: unreadableQ.count ?? 0,
-    rejected: rejectedQ.count ?? 0,
-    other: otherQ.count ?? 0,
-    extractPending: extractQ.count ?? 0,
-  };
+  if (error?.code === "PGRST202" || error?.code === "42883") {
+    throw new CandidateActionError(503, "Resume summaries need database migration 20261218000002_candidate_resume_summary.sql.");
+  }
+  if (error || !data) fail("count the resumes", error);
+  const { uploader, ...summary } = data;
+  return user ? { ...summary, uploader: uploaderLabel(uploader, user.email) } : summary;
 }
 
 /** Every matching file (id, name, size), newest first, for the ZIP download; at most RESUME_EXPORT_MAX. */

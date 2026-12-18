@@ -174,11 +174,11 @@ describe("resumes linked to candidates", () => {
     await db.close();
   });
 
-  it("reads the text, keeps the contacts and links by email first, then phone", async () => {
+  it("links unambiguous contacts and queues conflicting contacts for review", async () => {
     const result = await processResumeText(client, store.storage, ORG, { read: reader, budgetMs: 30_000 });
     assert.deepEqual(
       { read: result.read, unreadable: result.unreadable, scans: result.scans, rejected: result.rejected, other: result.other, linked: result.linked, remaining: result.remaining },
-      { read: 4, unreadable: 1, scans: 1, rejected: 1, other: 0, linked: 3, remaining: 1 },
+      { read: 4, unreadable: 1, scans: 1, rejected: 1, other: 0, linked: 2, remaining: 1 },
     );
     assert.equal(result.failed, 0, "the first failure of flaky.pdf is a retry, not a give-up");
 
@@ -191,12 +191,17 @@ describe("resumes linked to candidates", () => {
     assert.equal(again.files[0].outcome, "duplicate", "the next upload skips it");
 
     const asha = await row("Asha Resume.pdf");
-    assert.deepEqual([asha.text_status, asha.emails, asha.phones, asha.candidate_id, asha.match_reason], ["ready", ["asha@example.com"], ["9876543210"], people.Asha, "both"]);
+    assert.deepEqual([asha.text_status, asha.emails, asha.phones, asha.candidate_id, asha.match_reason], ["ready", ["asha@example.com"], ["9876543210"], people.Asha, "email"]);
     const bilal = await row("bilal.docx");
     assert.deepEqual([bilal.candidate_id, bilal.match_reason], [people.Bilal, "phone"]);
-    // Chitra's resume also carries Asha's number (a reference): the email decides.
+    // Chitra's resume also carries Asha's number, so HR must choose the profile.
     const chitra = await row("chitra.pdf");
-    assert.deepEqual([chitra.candidate_id, chitra.match_reason], [people.Chitra, "email"]);
+    assert.equal(chitra.candidate_id, null);
+    const review = await db.query<{ candidate_ids: string[] }>(
+      "select candidate_ids from candidate_identity_reviews where organization_id = $1 and source_ref = $2 and status = 'open'",
+      [ORG, files["chitra.pdf"]]);
+    assert.deepEqual(review.rows[0].candidate_ids.sort(), [people.Asha, people.Chitra].sort());
+    await setResumeCandidate(client, ORG, files["chitra.pdf"], people.Chitra);
     const nobody = await row("nobody.pdf");
     assert.deepEqual([nobody.text_status, nobody.candidate_id, nobody.emails], ["ready", null, ["zed@nowhere.com"]]);
     const nobodyText = await db.query<{ resume_text: string }>("select resume_text from public.candidate_resume_files where id = $1", [files["nobody.pdf"]]);
@@ -279,7 +284,7 @@ describe("resumes linked to candidates", () => {
 
   it("the list and the summary know about the links", async () => {
     const ofAsha = await listResumeFiles(client, ORG, lq({ candidateId: people.Asha }));
-    assert.deepEqual(ofAsha.files.map((x) => [x.fileName, x.candidateName, x.matchReason, x.textStatus]), [["Asha Resume.pdf", "Asha Rao", "both", "ready"]]);
+    assert.deepEqual(ofAsha.files.map((x) => [x.fileName, x.candidateName, x.matchReason, x.textStatus]), [["Asha Resume.pdf", "Asha Rao", "email", "ready"]]);
     const unlinked = await listResumeFiles(client, ORG, lq({ link: "unlinked" }));
     assert.deepEqual(unlinked.files.map((x) => x.fileName).sort(), ["flaky.pdf", "nobody.pdf", "old.doc"]);
     assert.equal((await listResumeFiles(client, ORG, lq({ link: "linked" }))).total, 4);

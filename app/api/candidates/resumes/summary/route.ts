@@ -3,7 +3,7 @@ import { after, NextResponse } from "next/server";
 import { RESUME_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { inferMissingDetailsSometimes } from "@/backend/lib/candidates/resume-extract";
 import { refileLongScans } from "@/backend/lib/candidates/resume-scan";
-import { resumeSummary, uploaderName } from "@/backend/lib/candidates/resumes";
+import { resumeSummary } from "@/backend/lib/candidates/resumes";
 
 import { errorResponse, rateLimited, requireCandidateAccess } from "../../_lib/auth";
 
@@ -17,10 +17,7 @@ export async function GET(request: Request) {
   const limited = rateLimited("resumes", auth.user.id, RESUME_RATE_LIMIT);
   if (limited) return limited;
   try {
-    const [summary, uploader] = await Promise.all([
-      resumeSummary(auth.admin, auth.orgId),
-      uploaderName(auth.admin, { id: auth.user.id, email: auth.user.email ?? null }),
-    ]);
+    const summary = await resumeSummary(auth.admin, auth.orgId, auth.user);
     // After the answer, at most once in a few minutes per organisation: designation, company and total experience
     // that the reader left empty are worked out from the employers listed (the cron does the same every minute where
     // one runs; this covers a deployment without it).
@@ -28,7 +25,7 @@ export async function GET(request: Request) {
     after(async () => {
       if (await inferMissingDetailsSometimes(auth.admin, auth.orgId)) await refileLongScans(auth.admin, auth.orgId);
     });
-    return NextResponse.json({ ...summary, uploader });
+    return NextResponse.json(summary);
   } catch (error) {
     return errorResponse(error, "Couldn't count the resumes");
   }

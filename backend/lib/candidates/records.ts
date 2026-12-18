@@ -389,7 +389,7 @@ export async function listRecords(client: SupabaseClient, orgId: string, options
     }catch(error){return {data:null,error:error as {code:string;message:string},count:null};}
   });
   let { data, error, count } = useFilterView
-    ? await run("candidate_filter_records", `${RECORD_COLUMNS}, blacklisted`, true)
+    ? await run("candidate_filter_records", `${RECORD_COLUMNS}, blacklisted, has_resume`, true)
     : await run("candidate_records", RECORD_COLUMNS, false);
   if (useFilterView && error && (["42P01", "42703", "PGRST205", "PGRST204"].includes(error.code ?? "") || /does not exist|schema cache/i.test(error.message ?? ""))) {
     listBlacklistMissingAt = Date.now();
@@ -406,7 +406,7 @@ export async function listRecords(client: SupabaseClient, orgId: string, options
     if (row.blacklisted !== undefined) record.blacklisted = Boolean(row.blacklisted);
     return record;
   });
-  await markResumes(client, orgId, records);
+  if (records.length && records[0].hasResume === undefined) await markResumes(client, orgId, records);
   return { records, total: count ?? 0, page, pageSize };
 }
 

@@ -132,6 +132,7 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
   if (options.resumeFields !== false && options.callMeeting !== false) await db.exec(CALL_MEETING_MIGRATION);
   if (options.resumeFields !== false) await db.exec(JD_LIBRARY_MIGRATION);
   if (options.resumeFields !== false) { await db.exec(REQUISITIONS_STUBS); await db.exec(REQUISITIONS_MIGRATION); }
+  if (options.resumeFields !== false) await db.exec(readFileSync("supabase/migrations/20261218000002_candidate_resume_summary.sql", "utf8").replace(/^grant execute .* to service_role;$/gm, ""));
   if (options.resumeFields !== false && options.requisitionFollowups !== false) await db.exec(REQUISITION_FOLLOWUPS_MIGRATION);
   if (options.resumeFields !== false && options.requisitionFollowups !== false) await db.exec(REQUISITION_HOD_MIGRATION);
   if (options.resumeFields !== false && options.requisitionFollowups !== false) await db.exec(readFileSync(path.join("supabase", "migrations", "20261128000001_hiring_request_details.sql"), "utf8"));
