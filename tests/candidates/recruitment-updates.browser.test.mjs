@@ -278,7 +278,8 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         await page.getByRole('button', { name: 'Asha Rao', exact: true }).click();
         const profile = page.getByRole('dialog', { name: 'Asha Rao' });
         await profile.getByRole('tab', { name: 'Overview' }).waitFor();
-        await profile.getByText('₹42,000/month (in-hand)', { exact: false }).waitFor();
+        await profile.getByRole('listitem').filter({ hasText: 'Current Salary: ₹42,000/month (in-hand)' }).waitFor();
+        assert.equal(await profile.getByText('42inhand', { exact: true }).count(), 0);
         await profile.getByRole('button', { name: 'Schedule interview', exact: true }).waitFor();
         await profile.getByRole('button', { name: 'Add feedback', exact: true }).click();
         await profile.getByRole('combobox', { name: 'Interview round' }).selectOption('Director Interview');
