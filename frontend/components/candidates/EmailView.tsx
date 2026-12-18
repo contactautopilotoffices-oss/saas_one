@@ -6,6 +6,7 @@ import {
   AlarmClock, Archive, ArchiveRestore, CalendarClock, ChevronDown, ChevronLeft, Download, FileText, Flag, Forward, Inbox, Loader2, Mail, MailOpen, PenSquare,
   Plus, RefreshCw, Reply, Search, Send, Settings, ShieldAlert, ShieldCheck, Sparkles, Star, Trash2, UserCheck, UserPlus, UserRound, X,
 } from 'lucide-react';
+import FormattedMail from './mailbox/FormattedMail';
 import EmailBody from './EmailBody';
 import EmailWorkPanel from './EmailWorkPanel';
 import RecordForm from './RecordForm';
@@ -34,7 +35,7 @@ import { IconButton, Menu, Tip } from './mailbox/parts';
 
 interface Mailbox { id: string; address: string; connected: boolean; active: boolean; can_send: boolean; folder_name: string | null; folder_id: string | null; email_scan_start: number; email_auto_sync?: boolean; email_last_synced_at?: string | null; email_last_error?: string | null; can_manage?: boolean }
 type Detail = { message: RecruitmentEmail; thread: RecruitmentEmail[]; requisitionId: string | null; work: EmailWork | null; profiles: EmailProfile[] };
-type Folder = 'inbox' | 'needs' | 'waiting' | 'important' | 'starred' | 'mine' | 'snoozed' | 'done' | 'sent' | 'scheduled' | 'drafts' | 'archive' | 'spam' | 'trash' | 'cvs';
+type Folder = 'outbox' | 'inbox' | 'needs' | 'waiting' | 'important' | 'starred' | 'mine' | 'snoozed' | 'done' | 'sent' | 'scheduled' | 'drafts' | 'archive' | 'spam' | 'trash' | 'cvs';
 const ENDPOINT = '/api/candidates/email';
 const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-primary';
 
@@ -43,6 +44,7 @@ const FOLDERS: { id: Folder; label: string; icon: React.ComponentType<{ classNam
   { id: 'starred', label: 'Starred', icon: Star, query: { state: 'starred' } },
   { id: 'snoozed', label: 'Snoozed', icon: AlarmClock, query: { state: 'snoozed' } },
   { id: 'sent', label: 'Sent', icon: Send, query: { direction: 'outgoing', status: 'sent' } },
+  { id: 'outbox', label: 'Sending issues', icon: ShieldAlert, query: { direction: 'outgoing', status: 'outbox' } },
   { id: 'scheduled', label: 'Scheduled', icon: CalendarClock, query: { direction: 'outgoing', status: 'scheduled' } },
   { id: 'drafts', label: 'Drafts', icon: FileText, query: { direction: 'outgoing', status: 'draft' } },
   { id: 'done', label: 'Done', icon: MailOpen, query: { state: 'done' } },
@@ -117,7 +119,7 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
   const [search, setSearch] = useState(''), [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [nonce, setNonce] = useState(0);
-  const [loaded, setLoaded] = useState<{ key: string; messages: RecruitmentEmail[]; total: number } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; messages: RecruitmentEmail[]; total: number; more?: boolean } | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [files, setFiles] = useState<{ id: string; list: MailAttachment[] | null; error?: string } | null>(null);
   const [compose, setCompose] = useState<ComposeStart | null>(null);
@@ -144,6 +146,9 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
   const box = boxes.find(b => b.id === boxId);
   const sendBoxes = boxes.filter(b => b.connected && b.active && b.can_send);
   const def = ALL_FOLDERS.find(f => f.id === folder);
+  const live=folder==='starred'&&!box?.can_manage?'':['inbox','sent','archive','trash','spam','starred'].includes(folder) ? folder : '';
+  const cache=useRef(new Map<string,{time:number;data:{messages:RecruitmentEmail[];total:number;more?:boolean}}>());
+  useEffect(()=>{cache.current.clear();},[nonce,orgId,boxId]);
   const key = JSON.stringify([orgId, boxId, folder, page, query, from, to]);
   const messages = loaded?.key === key ? loaded.messages : [];
   const total = loaded?.key === key ? loaded.total : 0;
@@ -165,20 +170,27 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
   }, [orgId, nonce]);
   useEffect(() => {
     if (!boxId || !def) return;
+    const hit=cache.current.get(key);
+    if(hit && Date.now()-hit.time<30000){setLoaded({key,...hit.data});return;}
+    setError('');
     const ctrl = new AbortController();
-    void api<{ messages: RecruitmentEmail[]; total: number }>(`${ENDPOINT}${qs({ orgId, view: 'messages', connectionId: boxId, page, pageSize: 50, q: query, from, to, ...def.query })}`, { signal: ctrl.signal }).then(res => {
+    void api<{ messages: RecruitmentEmail[]; total: number; more?: boolean }>(`${ENDPOINT}${qs({ orgId, view: 'messages', live, connectionId: boxId, page, pageSize: 50, q: query, from, to, ...def.query })}`, { signal: ctrl.signal }).then(res => {
       if (ctrl.signal.aborted) return;
       if (!res.ok) setError(res.error);
-      else if (page > 1 && !res.data.messages.length) setPage(Math.max(1, Math.ceil(res.data.total / 50)));
-      else setLoaded({ key, ...res.data });
+      else if (page > 1 && !res.data.messages.length && !res.data.more) setPage(Math.max(1, Math.ceil(res.data.total / 50)));
+      else {
+        if(cache.current.size>=8)cache.current.delete(cache.current.keys().next().value!);
+        cache.current.set(key,{time:Date.now(),data:res.data});
+        setLoaded({ key, ...res.data });
+      }
     });
     return () => ctrl.abort();
-  }, [orgId, boxId, def, page, query, key, from, to, nonce]);
+  }, [orgId, boxId, def, live, page, query, key, from, to, nonce]);
   useEffect(() => { setSelection([]); list.current?.scrollTo(0, 0); }, [key]);
   useEffect(() => () => reading.current?.abort(), []);
   useEffect(() => { const t = setTimeout(() => { setQuery(search.trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [search]);
   useEffect(() => {
-    const refresh = () => setNonce(n => n + 1), timer = setInterval(refresh, 60_000);
+    const refresh = () => {if(!document.hidden)setNonce(n => n + 1);}, timer = setInterval(refresh, 60_000);
     window.addEventListener('focus', refresh);
     return () => { clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, []);
@@ -213,12 +225,15 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
     if (!d) return;
     if (d.message.connection_id !== boxId) setBoxId(d.message.connection_id);
     // Opening an email reads it, as in any mailbox.
+    const listed=messages.find(m=>m.id===id);
+    if (boxes.find(b=>b.id===d.message.connection_id)?.can_manage && d.message.message_id && (listed?.unread??d.work?.unread)){
+      void api(ENDPOINT,{json:{orgId,action:'manage',id:d.message.id,change:'read'}}).then(r=>{if(r.ok)setNonce(n=>n+1);else setError(r.error);});
+    }
     if (d.work?.unread) {
       const r = await api(ENDPOINT, { json: { orgId, action: 'work', id: d.work.id, version: d.work.version, unread: false } });
-      if (r.ok) { void load(id, controller.signal); setNonce(n => n + 1); }
-      // And in Zoho, when the mailbox allows it; a failure here never blocks reading.
-      if (boxes.find(b => b.id === d.message.connection_id)?.can_manage && d.message.message_id && d.message.direction === 'incoming') {
-        void api(ENDPOINT, { json: { orgId, action: 'manage', id, change: 'read' } });
+      if (r.ok && !controller.signal.aborted) {
+        setDetail(current=>current?.message.id===d.message.id && current.work ? {...current,work:{...current.work,unread:false,version:current.work.version+1}} : current);
+        setNonce(n => n + 1);
       }
     }
   };
@@ -232,14 +247,14 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
   const openedId = opened?.id;
   const openedIncoming = opened?.direction === 'incoming';
   useEffect(() => {
-    if (!openedId || !openedIncoming) return;
+    if (!openedId || !opened?.message_id) return;
     const ctrl = new AbortController();
     setFiles({ id: openedId, list: null });
     void api<{ attachments: MailAttachment[] }>(`${ENDPOINT}${qs({ orgId, view: 'attachments', id: openedId })}`, { signal: ctrl.signal }).then(r => {
       if (!ctrl.signal.aborted) setFiles(r.ok ? { id: openedId, list: r.data.attachments } : { id: openedId, list: [], error: r.error });
     });
     return () => ctrl.abort();
-  }, [orgId, openedId, openedIncoming]);
+  }, [orgId, openedId, opened?.message_id]);
 
   const patch = async (input: Record<string, unknown>, note: string, leave = false) => {
     const work = detail?.work;
@@ -251,13 +266,14 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
   };
   const manage = async (action: string, note: string, leave = true) => {
     if (!opened) return;
-    const r = await call('manage', { id: opened.id, change: action });
+    const r = await call('manage', { id: opened.id, change: action, archived:folder==='archive' });
     if (!r) return;
     say(note); setNonce(n => n + 1);
     if (leave) setDetail(null);
   };
   const sync = async () => {
     if (!box?.connected || !box.active) return;
+    if(live){setNonce(n=>n+1);return;}
     setSyncing(true); setError('');
     const r = await api<{ added: number; complete: boolean }>(ENDPOINT, { json: { orgId, connectionId: boxId, action: 'sync' } });
     setSyncing(false);
@@ -277,7 +293,7 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
   const readCv = async () => {
     if (!opened) return;
     const r = await call<{ imported?: number }>('import-attachments', { id: opened.id });
-    if (r) say('Reading the CV. It shows up here and in CVs ready to add in a minute.');
+    if (r) say(r.imported ? 'Reading the CV. It will appear in CVs ready to add.' : 'No new CVs imported. Check duplicates and pending imports.');
   };
   const reopenDraft = async (m: RecruitmentEmail) => {
     let replyTo: RecruitmentEmail | undefined;
@@ -299,9 +315,37 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
     setFolder(f); setPage(1); closeReader(); setAccountMenu(false);
     if (foldersRef.current && window.getComputedStyle(foldersRef.current).position === 'absolute') setFoldersToggled(false);
   };
-  const tasks = new Map<string, EmailWork>();
-  for (const m of messages) if (m.work) tasks.set(m.work.id, m.work);
-  const selected = [...tasks.values()].filter(t => selection.includes(t.id));
+  const selectable=messages.filter(m=>m.work||m.message_id);
+  const picked=selectable.filter(m=>selection.includes(m.id));
+  const selected=[...new Map(picked.flatMap(m=>m.work?[[m.work.id,m.work] as const]:[])).values()];
+  const bulkImport=async()=>{
+    const ids=picked.filter(m=>m.direction==='incoming').map(m=>m.id);
+    setBusy(true);setError('');
+    let imported=0,failed=0,duplicates=0;
+    for(let i=0;i<ids.length;i+=5){
+      const r=await api<{imported:number;failed:number;duplicates:number}>(ENDPOINT,{json:{orgId,action:'import-batch',ids:ids.slice(i,i+5)}});
+      if(!r.ok){setError(r.error);break;}
+      imported+=r.data.imported;failed+=r.data.failed;duplicates+=r.data.duplicates;
+    }
+    setBusy(false);setSelection([]);setNonce(n=>n+1);
+    say(imported+' CVs imported · '+duplicates+' duplicates · '+failed+' emails failed');
+  };
+  const flag=async(items:RecruitmentEmail[],starred:boolean)=>{
+    if(!box?.can_manage){await changeTasks(items.flatMap(m=>m.work?[m.work]:[]),{starred});return;}
+    setBusy(true);setError('');
+    const updated=new Set<string>();
+    for(const m of items){
+      const r=await api(ENDPOINT,{json:{orgId,action:'manage',id:m.id,change:starred?'flag':'unflag'}});
+      if(!r.ok){setError(r.error);break;}
+      if(m.work&&!updated.has(m.work.id)){
+        updated.add(m.work.id);
+        const saved=await api(ENDPOINT,{json:{orgId,action:'work',id:m.work.id,version:m.work.version,starred}});
+        if(!saved.ok)setError(saved.error);
+      }
+    }
+    if(opened&&detail?.work&&updated.has(detail.work.id))void load(opened.id);
+    setBusy(false);setSelection([]);setNonce(n=>n+1);
+  };
   const changeTasks = async (items: EmailWork[], fields: { starred: boolean } | { state: 'done' | 'open' }) => {
     setBusy(true); setError('');
     let failed = 0;
@@ -323,9 +367,10 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
   const fileList = files && files.id === openedId ? files.list : null;
   const cvFiles = (fileList ?? []).filter(f => CV_EXT.has(ext(f.name)));
   const canSend = sendBoxes.length > 0;
-  const index = messages.findIndex(m => m.id === openedId);
-  const allSelected = selected.length > 0 && selected.length === tasks.size;
-  const allStarred = selected.every(t => t.starred);
+  const index = messages.findIndex(m => m.id === openedId || (!!m.message_id && m.message_id===opened?.message_id));
+  const allSelected = picked.length > 0 && picked.length === selectable.length;
+  const openedStarred=(box?.can_manage?messages[index]?.flagged:undefined)??work?.starred??false;
+  const allStarred = picked.every(m=>(box?.can_manage?m.flagged:undefined)??m.work?.starred);
   const refresh = <IconButton label={syncing ? 'Checking for new email…' : 'Check for new email'} tipBelow disabled={syncing || !box?.connected || !box.active} onClick={() => void sync()}>
     {syncing ? <Loader2 className="animate-spin" /> : <RefreshCw />}
   </IconButton>;
@@ -419,21 +464,22 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
           </div> : <div className="mail-panes">
           <div className="mail-list">
             <div className="mail-tools" role="toolbar" aria-label="Mailbox actions">
-              {tasks.size > 0 && <input type="checkbox" aria-label="Select all conversations on this page" checked={allSelected}
-                ref={el => { if (el) el.indeterminate = !!selected.length && !allSelected; }}
-                onChange={() => setSelection(allSelected ? [] : [...tasks.keys()])} />}
-              {selected.length ? <>
-                <b>{selected.length} selected</b>
-                <IconButton label={allStarred ? 'Unstar selected' : 'Star selected'} tipBelow disabled={busy} onClick={() => void changeTasks(selected,{starred:!allStarred})}><Star /></IconButton>
-                <IconButton label={folder === 'done' ? 'Return selected to inbox' : 'Mark selected done'} tipBelow disabled={busy} onClick={() => void changeTasks(selected,{state:folder === 'done' ? 'open' : 'done'})}><CheckCheck /></IconButton>
+              {selectable.length > 0 && <input type="checkbox" aria-label="Select all conversations on this page" checked={allSelected}
+                ref={el => { if (el) el.indeterminate = !!picked.length && !allSelected; }}
+                onChange={() => setSelection(allSelected ? [] : selectable.map(m=>m.id))} />}
+              {picked.length ? <>
+                <b>{picked.length} selected</b>
+                {picked.some(m=>m.direction==='incoming')&&<button type="button" className="font-bold text-primary" disabled={busy} onClick={()=>void bulkImport()}>Import CVs</button>}
+                <IconButton label={allStarred ? 'Unstar selected' : 'Star selected'} tipBelow disabled={busy} onClick={() => void flag(picked,!allStarred)}><Star /></IconButton>
+                <IconButton label={folder === 'done' ? 'Return selected to inbox' : 'Mark selected done'} tipBelow disabled={busy||picked.some(m=>!m.work)} onClick={() => void changeTasks(selected,{state:folder === 'done' ? 'open' : 'done'})}><CheckCheck /></IconButton>
                 <IconButton label="Clear selection" tipBelow onClick={() => setSelection([])}><X /></IconButton>
               </> : <>
                 {refresh}
                 <h2>{def?.label}</h2>
                 <div className="mail-pagination">
-                  {total > 0 && <span>{(page - 1)*50+1}–{Math.min(page*50,total)} of {total.toLocaleString('en-IN')}</span>}
+                  {total > 0 && <span>{(page - 1)*50+1}–{Math.min(page*50,total)}{!loaded?.more && ' of '+total.toLocaleString('en-IN')}</span>}
                   <IconButton label="Newer emails" tipBelow disabled={page === 1} onClick={() => {closeReader();setPage(p => p - 1);}}><ChevronLeft /></IconButton>
-                  <IconButton label="Older emails" tipBelow disabled={page*50 >= total} onClick={() => {closeReader();setPage(p => p + 1);}}><ChevronRight /></IconButton>
+                  <IconButton label="Older emails" tipBelow disabled={!loaded?.more && page*50 >= total} onClick={() => {closeReader();setPage(p => p + 1);}}><ChevronRight /></IconButton>
                 </div>
                 <IconButton className="mail-split" label="Split reading pane" tipBelow pressed={split} onClick={() => setSplit(v => !v)}><PanelRight /></IconButton>
               </>}
@@ -448,16 +494,16 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
               {boxId && loaded?.key !== key && <p className="flex items-center gap-2 px-3 py-6 text-sm text-text-secondary"><Spinner />Loading email…</p>}
               {boxId && loaded?.key === key && !messages.length && <p className="px-3 py-10 text-center text-sm text-text-secondary">{query ? `Nothing matches “${query}”.` : folder === 'inbox' ? 'You are all caught up.' : 'Nothing here.'}</p>}
               <ul aria-label="Emails">{messages.map(m => {
-                const who = otherParty(m), unread = Boolean(m.work?.unread) && m.direction === 'incoming';
-                const task = m.work, checked = !!task && selection.includes(task.id);
+                const who = otherParty(m), unread = Boolean(m.unread??m.work?.unread) && m.direction === 'incoming';
+                const task = m.work, checked = selection.includes(m.id), starred=(box?.can_manage?m.flagged:undefined)??task?.starred??false;
                 const priority = task?.priority ?? '';
                 const status = { draft:'Draft', scheduled:'Scheduled', failed:'Check if sent', unknown:'Check if sent', sending:'Sending', received:'', sent:'' }[m.status];
                 const title = m.subject || '(No subject)';
                 return <li key={m.id} className={`mail-row ${unread ? 'unread' : ''} ${checked || openedId===m.id ? 'highlight' : ''}`}>
-                  {task && <div className="mail-mark">
-                    <input type="checkbox" aria-label={'Select '+title} checked={checked} onChange={() => setSelection(ids => checked ? ids.filter(id => id!==task.id) : [...ids,task.id])} />
-                    <button type="button" disabled={busy} aria-pressed={!!task.starred} aria-label={(task.starred?'Unstar ':'Star ')+title} onClick={() => void changeTasks([task],{starred:!task.starred})}>
-                      <Star size={17} className={task.starred ? 'fill-amber-400 text-amber-500' : ''} />
+                  {(task||m.message_id) && <div className="mail-mark">
+                    <input type="checkbox" aria-label={'Select '+title} checked={checked} onChange={() => setSelection(ids => checked ? ids.filter(id => id!==m.id) : [...ids,m.id])} />
+                    <button type="button" disabled={busy||(!task&&!box?.can_manage)} aria-pressed={starred} aria-label={(starred?'Unstar ':'Star ')+title} onClick={() => void flag([m],!starred)}>
+                      <Star size={17} className={starred ? 'fill-amber-400 text-amber-500' : ''} />
                     </button>
                   </div>}
                   <button type="button" className="mail-open" aria-current={openedId===m.id || undefined} onClick={() => void openMessage(m.id)}>
@@ -480,6 +526,8 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
             {!detail || !opened || !openedParty ? <div className="flex flex-1 items-center justify-center bg-surface-elevated/60 py-16"><EmptyState icon={Mail} title="No email open">Pick an email from the list to read it here.</EmptyState></div> : <>
               <div role="toolbar" aria-label="Email actions" className="flex flex-wrap items-center gap-0.5 border-b border-border px-3 py-1.5">
                 <IconButton label="Back to the list" tipBelow onClick={closeReader}><ArrowLeft /></IconButton><span aria-hidden className="mx-1 h-5 w-px bg-border" />
+                {!work && opened.message_id && <button type="button" className="font-bold text-primary" disabled={busy} onClick={async()=>{if(await call('create-task',{id:opened.id})){void load(opened.id);setNonce(n=>n+1);}}}>Create task</button>}
+                {!work && box?.can_manage && opened.message_id && <IconButton label="Mark as unread" tipBelow disabled={busy} onClick={()=>void manage('unread','Marked as unread')}><Mail /></IconButton>}
                 {work && (work.state === 'done' || work.state === 'snoozed'
                   ? <IconButton label="Move back to Inbox" tipBelow disabled={busy} onClick={() => void patch({ state: 'open' }, 'Moved back to Inbox', true)}><Inbox /></IconButton>
                   : <IconButton label="Mark done (moves it out of Inbox here)" tipBelow disabled={busy} onClick={() => void patch({ state: 'done' }, 'Marked done', true)}><MailOpen /></IconButton>)}
@@ -501,7 +549,7 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
                 <button type="button" className="mail-assist" aria-label="Email assistant" title="Email assistant" aria-pressed={assistant} onClick={() => setAssistant(a => !a)}><Sparkles size={18}/><span>Email assistant</span></button>
                 <span className="flex-1" />
                 {index >= 0 && <div className="mail-pagination">
-                  <span>{(page-1)*50+index+1} of {total.toLocaleString('en-IN')}</span>
+                  <span>{(page-1)*50+index+1}{!loaded?.more && ' of '+total.toLocaleString('en-IN')}</span>
                   <IconButton label="Previous email" tipBelow disabled={index===0} onClick={() => void openMessage(messages[index-1].id)}><ChevronLeft /></IconButton>
                   <IconButton label="Next email" tipBelow disabled={index===messages.length-1} onClick={() => void openMessage(messages[index+1].id)}><ChevronRight /></IconButton>
                 </div>}
@@ -515,8 +563,8 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
                 <div className="px-6 pb-4 pt-5">
                   <div className="flex items-start gap-2">
                     <h2 className="min-w-0 flex-1 text-[22px] font-extrabold leading-snug text-text-primary">{opened.subject || '(No subject)'}</h2>
-                    {work && <IconButton label={work.starred ? 'Starred · click to unstar' : 'Star'} pressed={work.starred} disabled={busy} onClick={() => void patch({ starred: !work.starred }, work.starred ? 'Star removed' : 'Starred')}>
-                      <Star className={work.starred ? 'fill-amber-400 text-amber-500' : ''} /></IconButton>}
+                    {(box?.can_manage||work) && opened.message_id && <IconButton label="Star" pressed={openedStarred} disabled={busy} onClick={()=>void flag([messages[index]??{...opened,work}],!openedStarred)}>
+                      <Star className={openedStarred ? 'fill-amber-400 text-amber-500' : ''} /></IconButton>}
                   </div>
                   {work?.ai_summary && !assistant && <p className="mt-2 flex items-start gap-2 rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-950 dark:bg-violet-500/10 dark:text-violet-100">
                     <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-violet-600" aria-hidden /><span className="min-w-0 flex-1">{work.ai_summary}</span>
@@ -535,7 +583,7 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
                     <button type="button" className={`h-9 rounded-lg bg-primary px-3.5 text-sm font-extrabold text-white hover:bg-primary-dark ${FOCUS}`} onClick={() => setReview(reviewProfiles[0])}>Review and add</button>
                     <IconButton label="Not a candidate" disabled={busy} onClick={async () => { const r = await call('dismiss-profile', { id: reviewProfiles[0].id }); if (r) { say('Will not be suggested again'); void load(opened.id); setNonce(n => n + 1); } }}><X /></IconButton>
                   </div>}
-                  {!opened.candidate_id && !reviewProfiles.length && cvFiles.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-surface-elevated px-3.5 py-2.5 ring-1 ring-inset ring-border">
+                  {openedIncoming && !opened.candidate_id && !reviewProfiles.length && cvFiles.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-surface-elevated px-3.5 py-2.5 ring-1 ring-inset ring-border">
                     <FileText className="h-[18px] w-[18px] text-text-secondary" aria-hidden />
                     <p className="min-w-0 flex-1 text-sm font-semibold text-text-primary">This email has a CV attached.</p>
                     <button type="button" disabled={busy} className={`h-9 rounded-lg px-3.5 text-sm font-extrabold text-primary-dark ring-1 ring-inset ring-primary/40 hover:bg-primary/10 dark:text-primary ${FOCUS}`} onClick={() => void readCv()}>Read CV and add</button>
@@ -556,7 +604,8 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
                           {m.direction === 'incoming' && <IconButton label={canSend ? `Reply to ${who.label}` : 'Replying needs a mailbox that can send'} disabled={!canSend} onClick={() => replyTo(m)}><Reply /></IconButton>}
                           <IconButton label="Forward" disabled={!canSend} onClick={() => forward(m)}><Forward /></IconButton>
                         </div>
-                        <div className="mail-body"><EmailBody text={m.body} /></div>
+                        {m.warning && <p role="status">{m.warning}</p>}
+                        {m.html ? <FormattedMail key={m.id} html={m.html}/> : <div className="mail-body"><EmailBody text={m.body} /></div>}
                         {m.last_error && <p className="mt-2 pl-[3.25rem] text-sm text-red-700 dark:text-red-300">{m.last_error}</p>}
                       </div> : <button type="button" onClick={() => void openMessage(m.id)} className={`flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left ${FOCUS} rounded-xl`}>
                         <span className="max-w-[40%] shrink-0 truncate text-sm font-semibold text-text-primary">{who.label}</span>
@@ -567,7 +616,7 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
                   })}
                 </ol>
 
-                {openedIncoming && <div className="px-6 pb-4 pl-[4.75rem]">
+                {opened.message_id && <div className="px-6 pb-4 pl-[4.75rem]">
                   {fileList === null && <p className="flex items-center gap-2 text-sm text-text-secondary"><Spinner />Checking for attachments…</p>}
                   {files && files.id === openedId && files.error && <p className="text-sm text-text-secondary">Attachments could not be listed: {files.error}</p>}
                   {fileList && fileList.length > 0 && <>
@@ -577,6 +626,7 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
                       return <li key={f.id} className="flex max-w-full items-center gap-2.5 rounded-xl py-1.5 pl-2.5 pr-1 ring-1 ring-inset ring-border">
                         <span className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${EXT_TONE[e] ?? 'bg-surface-elevated text-text-secondary'}`}>{e || 'FILE'}</span>
                         <span className="min-w-0"><span className="block max-w-56 truncate text-sm font-semibold text-text-primary" title={f.name}>{f.name}</span><span className="block text-xs text-text-secondary">{size(f.size)}</span></span>
+                        {e.toLowerCase()==='pdf' && <a target="_blank" rel="noopener noreferrer" className="text-sm text-primary" href={ENDPOINT+qs({orgId,view:'attachment',id:opened.id,attachmentId:f.id,preview:1})}>Preview</a>}
                         <a href={`${ENDPOINT}${qs({ orgId, view: 'attachment', id: opened.id, attachmentId: f.id })}`} download={f.name} aria-label={`Download ${f.name}`}
                           className={`group relative inline-flex h-9 w-9 items-center justify-center rounded-[10px] text-text-secondary hover:bg-surface-elevated hover:text-text-primary ${FOCUS}`}>
                           <Download className="h-[18px] w-[18px]" aria-hidden /><Tip label="Download" />
@@ -619,7 +669,7 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
 
     {compose && <MailComposer key={compose.key} orgId={orgId} start={compose} boxes={sendBoxes} boxId={sendBoxes.some(b => b.id === boxId) ? boxId : sendBoxes[0]?.id ?? ''} company={company}
       onClose={() => setCompose(null)} onSaved={note => { say(note); setNonce(n => n + 1); }}
-      onSent={m => { setCompose(null); setNonce(n => n + 1); say(m.status === 'sent' ? `Sent to ${m.recipient}` : 'Sending was not confirmed. Check it in Sent.'); if (opened) void load(opened.id); }} />}
+      onSent={m => { setCompose(null); setNonce(n => n + 1); say(m.status === 'sent' ? `Sent to ${m.recipient}` : 'Sending was not confirmed. Check Sending issues.'); if (opened) void load(opened.id); }} />}
 
     {toast && <div role="status" className="fixed bottom-6 left-6 z-[70] max-w-[min(32rem,calc(100vw-3rem))] rounded-xl bg-[#171b22] px-4 py-3 text-sm font-semibold text-white shadow-[0_12px_30px_-10px_rgba(16,24,40,.4)]">{toast}</div>}
 

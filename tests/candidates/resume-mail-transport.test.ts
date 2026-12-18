@@ -13,6 +13,7 @@ it('uses the chosen folder, accepts Zoho attachment metadata and bounds download
     const url = new URL(String(input)); urls.push(url);
     if (url.pathname.endsWith('/token')) return Response.json({ access_token: 'transport-test-access', expires_in: 3600 });
     if (url.pathname === '/api/accounts') return Response.json({ data: [{ accountId: '12', primaryEmailAddress: 'hr@test.invalid' }] });
+    if (url.pathname.endsWith('/search')) return new Response('{"data":[{"messageId":1709876190693100009,"folderId":"34","status":"unread","receivedtime":1795327200000}]}');
     if (url.pathname.endsWith('/view')) return Response.json({ data: [{ messageId: '78', folderId: '34', hasAttachment: '1', receivedTime: '1795327200000' }] });
     if (url.pathname.endsWith('/attachmentinfo')) {
       if (mode === 'malformed') return Response.json({ data: { unexpected: [] } });
@@ -29,6 +30,10 @@ it('uses the chosen folder, accepts Zoho attachment metadata and bounds download
     const listUrl = urls.find(u => u.pathname.endsWith('/view'))!;
     assert.equal(listUrl.searchParams.get('folderId'), '34'); assert.equal(listUrl.searchParams.get('start'), '11');
     assert.equal(listUrl.searchParams.get('sortorder'), 'false');
+    const found=await ZohoMailService.listPage({grant},{address:'hr@test.invalid',start:51,searchKey:'entire:"NVite"'});
+    assert.equal(found.items[0].messageId,'1709876190693100009');
+    assert.equal(found.items[0].unread,true);
+    assert.equal(urls.at(-1)?.searchParams.get('searchKey'),'entire:"NVite"');
     const attachments = await ZohoMailService.listAttachmentsWithGrant('78', grant, 'hr@test.invalid', '34');
     assert.equal(attachments[0].attachmentName, 'CV.pdf');
     assert.ok(urls.some(u => u.pathname === '/api/accounts/12/folders/34/messages/78/attachmentinfo'));

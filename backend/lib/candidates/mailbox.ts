@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ZohoMailService } from '@/backend/services/zohoMailService';
-import { emailDb, purgeDraftFiles, readEmail } from './email';
+import { emailDb, purgeDraftFiles, row } from './email';
 import { CandidateActionError } from './records';
 import { connection, grant } from './resume-mail';
 
@@ -14,7 +14,8 @@ const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 
 export interface MailAttachment { id: string; name: string; size: number }
 export async function emailAttachments(db: SupabaseClient, orgId: string, id: unknown): Promise<{ attachments: MailAttachment[] }> {
-  const { message } = await readEmail(db, orgId, id);
+  const message = await row(db, orgId, id);
+  if (!message.sender) throw new CandidateActionError(404, 'Email removed.');
   if (!message.message_id) return { attachments: [] };
   const c = await connection(db, orgId, message.connection_id);
   const list = await ZohoMailService.listAttachmentsWithGrant(message.message_id, grant(c, db), c.address, message.folder_id ?? undefined);
@@ -22,8 +23,8 @@ export async function emailAttachments(db: SupabaseClient, orgId: string, id: un
 }
 export async function emailAttachmentFile(db: SupabaseClient, orgId: string, id: unknown, attachmentId: unknown) {
   if (typeof attachmentId !== 'string' || !attachmentId.trim() || attachmentId.length > 200) throw new CandidateActionError(400, 'Choose an attachment.');
-  const { message } = await readEmail(db, orgId, id);
-  if (!message.message_id || !message.folder_id) throw new CandidateActionError(404, 'This email has no attachments to download.');
+  const message = await row(db, orgId, id);
+  if (!message.sender || !message.message_id || !message.folder_id) throw new CandidateActionError(404, 'This email has no attachments to download.');
   const c = await connection(db, orgId, message.connection_id);
   const g = grant(c, db);
   // Only an attachment Zoho lists on this email can be fetched, so a forged id cannot reach another message.
@@ -104,15 +105,16 @@ const zohoFailed = (e: unknown): never => {
   if (/INVALID_OAUTHSCOPE|OAUTH_SCOPE|401|403/i.test(text)) throw new CandidateActionError(409, 'Reconnect this mailbox so the app may archive, delete and move its emails.');
   throw new CandidateActionError(502, 'Zoho Mail did not make that change. Try again.');
 };
-export async function manageEmail(db: SupabaseClient, orgId: string, input: { id?: unknown; change?: unknown }) {
+export async function manageEmail(db: SupabaseClient, orgId: string, input: { id?: unknown; change?: unknown; archived?: boolean }) {
   const action = MANAGE.find(a => a === input.change);
   if (!action) throw new CandidateActionError(400, 'Choose what to do with this email.');
   if (typeof input.id !== 'string' || !uuid.test(input.id)) throw new CandidateActionError(400, 'Choose an email.');
-  const found = await db.from('recruitment_mail_messages').select('id,connection_id,message_id,folder_id,folder_kind').eq('organization_id', orgId).eq('id', input.id).maybeSingle();
+  const found = await db.from('recruitment_mail_messages').select('id,connection_id,message_id,folder_id,sender').eq('organization_id', orgId).eq('id', input.id).maybeSingle();
   if (found.error && ['42703', 'PGRST204'].includes(found.error.code ?? '')) throw new CandidateActionError(409, 'Reconnect this mailbox so the app may archive, delete and move its emails.');
   emailDb(found.error);
   if (!found.data) throw new CandidateActionError(404, 'That email is no longer here.');
-  const message = found.data as { id: string; connection_id: string; message_id: string | null; folder_id: string | null; folder_kind: string | null };
+  const message = found.data as { id: string; connection_id: string; message_id: string | null; folder_id: string | null; sender: string };
+  if (!message.sender) throw new CandidateActionError(404, 'Email removed.');
   if (!message.message_id) throw new CandidateActionError(409, 'This email is not in Zoho yet.');
   const c = await connection(db, orgId, message.connection_id);
   if (!(c as unknown as { can_manage?: boolean }).can_manage) throw new CandidateActionError(409, 'Reconnect this mailbox so the app may archive, delete and move its emails.');
@@ -124,38 +126,35 @@ export async function manageEmail(db: SupabaseClient, orgId: string, input: { id
   try {
     if (action === 'read' || action === 'unread') {
       await ZohoMailService.updateMessagesWithGrant(g, c.address, ids, { mode: action === 'read' ? 'markAsRead' : 'markAsUnread' });
-      local = { zoho_read: action === 'read' };
     } else if (action === 'flag' || action === 'unflag') {
       await ZohoMailService.updateMessagesWithGrant(g, c.address, ids, { mode: 'setFlag', flagid: action === 'flag' ? 'important' : 'flag_not_set' });
-      local = { zoho_flagged: action === 'flag' };
     } else if (action === 'archive') {
       await ZohoMailService.updateMessagesWithGrant(g, c.address, ids, { mode: 'archiveMails' });
-      local = { folder_kind: 'archive' };
     } else if (action === 'spam' || action === 'not-spam') {
       await ZohoMailService.updateMessagesWithGrant(g, c.address, ids, { mode: action === 'spam' ? 'markAsSpam' : 'markAsNotSpam' });
       const folder = await folderOf(action === 'spam' ? 'spam' : 'inbox');
-      local = { folder_kind: action === 'spam' ? 'spam' : 'inbox', ...(folder ? { folder_id: folder } : {}) };
+      if(folder) local={folder_id:folder};
     } else if (action === 'inbox') {
-      if (message.folder_kind === 'archive') {
+      if (input.archived) {
         // Unarchive returns it to the folder it came from; the next sync records which one.
         await ZohoMailService.updateMessagesWithGrant(g, c.address, ids, { mode: 'unArchiveMails' });
-        local = { folder_kind: null };
       } else {
         const inbox = await folderOf('inbox');
         if (!inbox) throw new CandidateActionError(409, 'Zoho did not show an Inbox for this mailbox.');
         await ZohoMailService.updateMessagesWithGrant(g, c.address, ids, { mode: 'moveMessage', destfolderId: inbox });
-        local = { folder_kind: 'inbox', folder_id: inbox };
+        local = { folder_id: inbox };
       }
     } else {
       if (!message.folder_id) throw new CandidateActionError(409, 'This email has no Zoho folder to delete it from.');
       await ZohoMailService.deleteMessageWithGrant(g, c.address, message.folder_id, message.message_id);
       const trash = await folderOf('trash');
-      local = { folder_kind: 'trash', ...(trash ? { folder_id: trash } : {}) };
+      if(trash) local={folder_id:trash};
     }
   } catch (e) {
     if (e instanceof CandidateActionError) throw e;
     zohoFailed(e);
   }
+  if (!Object.keys(local).length) return {ok:true,action};
   const { error } = await db.from('recruitment_mail_messages').update(local).eq('organization_id', orgId).eq('id', message.id);
   emailDb(error);
   return { ok: true, action };

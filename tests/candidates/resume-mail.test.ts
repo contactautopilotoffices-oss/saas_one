@@ -56,6 +56,8 @@ describe('Recruitment Zoho resume imports', () => {
     process.env.MAIL_TOKEN_KEY = 'test-mail-key';
     process.env.ZOHO_MAIL_APP_CLIENT_ID = 'test-client'; process.env.ZOHO_MAIL_APP_CLIENT_SECRET = 'test-secret'; process.env.ZOHO_MAIL_APP_DC = 'in';
     db = await freshDb(); client = pgliteSupabase(db); await db.exec(migration); await db.exec(readFileSync('supabase/migrations/20261122000003_recruitment_email.sql','utf8')); await db.exec('create role service_role'); await db.exec(readFileSync('supabase/migrations/20261129000014_recruitment_inbox.sql','utf8'));
+    await db.exec(readFileSync('supabase/migrations/20261217000001_recruitment_mailbox_stage2.sql','utf8'));
+    await db.exec(readFileSync('supabase/migrations/20261218000004_live_recruitment_mail.sql','utf8'));
     await db.exec(readFileSync("supabase/migrations/20261126000003_shared_zoho_mail.sql","utf8"));
     await db.query('insert into public.organizations(id) values ($1),($2)', [ORG, OTHER]);
     await db.query('insert into auth.users(id) values ($1)', [USER.id]);
@@ -96,6 +98,12 @@ describe('Recruitment Zoho resume imports', () => {
   });
   it('retries failed imports, detects source, applies designation, saves origin and never reimports an attachment', async () => {
     const item = (await listResumeMailItems(client, ORG, CONN, 'pending', 1)).items[0];
+    const prior=await db.query<{received_at:Date}>('select received_at from candidate_resume_mail_items where id=$1',[item.id]);
+    await db.query("update candidate_resume_mail_items set received_at='2020-01-01' where id=$1",[item.id]);
+    assert.equal((await importResumeMail(client,ORG,CONN,USER,{ids:[item.id]},mail,storage)).imported,0);
+    failDownload=true;
+    assert.equal((await importResumeMail(client,ORG,CONN,USER,{ids:[item.id]},mail,storage,item.message_id)).failed,1);
+    await db.query('update candidate_resume_mail_items set received_at=$2 where id=$1',[item.id,prior.rows[0].received_at]);
     failDownload = true;
     assert.equal((await importResumeMail(client, ORG, CONN, USER, { ids: [item.id] }, mail, storage)).failed, 1);
     assert.ok((await listResumeMailItems(client, ORG, CONN, 'pending', 1)).items[0].last_error);

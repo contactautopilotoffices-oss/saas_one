@@ -59,6 +59,8 @@ describe('Recruitment email sending, replies and hiring drafts', () => {
     await db.exec(readFileSync("supabase/migrations/20261126000003_shared_zoho_mail.sql","utf8"));
     await db.exec("create role service_role");
     await db.exec(readFileSync("supabase/migrations/20261129000014_recruitment_inbox.sql","utf8"));
+    await db.exec(readFileSync('supabase/migrations/20261217000001_recruitment_mailbox_stage2.sql','utf8'));
+    await db.exec(readFileSync('supabase/migrations/20261218000004_live_recruitment_mail.sql','utf8'));
     await db.query('insert into organizations(id) values($1),($2)', [ORG, OTHER]);
     for (const id of [USER, COLLEAGUE]) {
       await db.query('insert into auth.users(id) values($1)', [id]);

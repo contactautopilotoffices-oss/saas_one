@@ -1,3 +1,5 @@
+import { livePage, mailSignal, mailSearch } from '../../backend/lib/candidates/live-mail';
+import { connection } from '../../backend/lib/candidates/resume-mail';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -80,26 +82,30 @@ describe('Recruitment mailbox stage 2', () => {
       "select message_id,direction,status,folder_kind,cc_list,has_attachments from recruitment_mail_messages where message_id in ('z1','z2') order by message_id")).rows;
     assert.deepEqual(rows.map(r => [r.direction, r.status, r.folder_kind]), [['incoming', 'received', 'inbox'], ['outgoing', 'sent', 'sent']]);
     assert.deepEqual(rows[0].cc_list, ['lead@example.test']); assert.equal(rows[0].has_attachments, true);
-    await db.query('update candidate_resume_mail_connections set can_manage=true where id=$1', [CONN]);
-    try {
-      const inbox = await listEmails(client, ORG, CONN, { direction: 'incoming' });
-      assert.equal(inbox.messages.find(m => m.message_id === 'z1')?.has_attachments, true);
-    } finally { await db.query('update candidate_resume_mail_connections set can_manage=false where id=$1', [CONN]); }
     await ingest([{ ...base, message_id: 'z1', folder_id: 'f-spam', sender: 'asha@example.test', recipient: 'hr@example.test', received_at: '2026-12-01T00:00:00Z', folder_kind: 'spam' }]);
     const moved = (await db.query<{ n: number; kind: string; folder: string }>("select count(*)::int as n, max(folder_kind) as kind, max(folder_id) as folder from recruitment_mail_messages where message_id='z1'")).rows[0];
     assert.deepEqual([moved.n, moved.kind, moved.folder], [1, 'spam', 'f-spam']);
   });
 
-  it('keeps Archive, Spam and Trash out of the Inbox only for a mailbox with Zoho folder access', async () => {
-    const inbox = async () => (await listEmails(client, ORG, CONN, { direction: 'incoming' })).messages.map(m => m.message_id);
-    assert.ok((await inbox()).includes('z1'), 'without can_manage nothing is hidden');
-    assert.equal((await listEmails(client, ORG, CONN, { folder: 'spam' })).total, 0);
-    await db.query('update candidate_resume_mail_connections set can_manage=true where id=$1', [CONN]);
-    try {
-      assert.ok(!(await inbox()).includes('z1'));
-      assert.deepEqual((await listEmails(client, ORG, CONN, { folder: 'spam' })).messages.map(m => m.message_id), ['z1']);
-      await assert.rejects(listEmails(client, ORG, CONN, { folder: 'everything' }), /Choose a folder/);
-    } finally { await db.query('update candidate_resume_mail_connections set can_manage=false where id=$1', [CONN]); }
+  it('uses the provider folder and searches historical mail without replicating results', async t=>{
+    const c=await connection(client,ORG,CONN);
+    const service=(await import('../../backend/services/zohoMailService')).ZohoMailService;
+    t.mock.method(service,'listFoldersWithGrant',async()=>['inbox','sent','spam','trash'].map(folderType=>({folderId:folderType+'1',folderName:folderType,folderType})));
+    let options:any;
+    t.mock.method(service,'listPage',async(_:unknown,o:unknown)=>{
+      options=o;
+      return {items:[{messageId:'222',threadId:'123',folderId:'spam1',toAddress:['hr@example.test'],fromAddress:'test@example.test',subject:'NVite',summary:'CV',hasAttachment:true,sentAt:'2026-05-01T00:00:00Z'}],fetched:51};
+    });
+    const page=await livePage(client,c,new URLSearchParams('live=spam&page=2'));
+    assert.equal(options.folderId,'spam1');assert.equal(options.start,51);assert.equal(page.more,true);
+    assert.equal(page.messages[0].has_attachments,true);
+    await livePage(client,c,new URLSearchParams('live=inbox&q=NVite'));
+    assert.equal(options.folderId,undefined);assert.equal(options.searchKey,'entire:"NVite"');
+    assert.equal((await db.query("select id from recruitment_mail_messages where message_id='222'")).rows.length,0);
+    await assert.rejects(livePage(client,c,new URLSearchParams('live=invalid')),/valid folder/);
+    assert.throws(()=>mailSearch('','2026-02-31','','inbox'),/valid date/);
+    assert.equal(mailSignal('Your OTP','', 'test@example.test'),'skip');
+    assert.equal(mailSignal('NVite','', 'test@example.test'),'application');
   });
 
   it('refuses Zoho changes until the mailbox is reconnected with the extra permission', async () => {
@@ -184,5 +190,33 @@ describe('Recruitment mailbox stage 2', () => {
     await db.query('update candidate_resume_mail_connections set lock_token=null, lock_until=null where id=$1', [CONN]);
     await db.query("update recruitment_mail_messages set send_at=now() - interval '1 minute' where id=$1", [d.id]);
     assert.deepEqual(await sendScheduledEmails(client, mail), { sent: 1, failed: 0 });
+  });
+
+  it('reruns both migrations, preserves history, skips noise and allows explicit tasks without AI',async()=>{
+    const before=(await db.query('select id from recruitment_mail_messages order by id')).rows;
+    for(const file of ['supabase/migrations/20261218000004_live_recruitment_mail.sql','scripts/recruitment/20261218000005_live_mail_cleanup.sql']){
+      const sql=readFileSync(file,'utf8'); await db.exec(sql);await db.exec(sql);
+    }
+    assert.deepEqual((await db.query('select id from recruitment_mail_messages order by id')).rows,before);
+    const report=(await db.query(readFileSync('scripts/recruitment/verify_live_mail.sql','utf8'))).rows[0] as Record<string,unknown>;
+    assert.equal(Number(report.mail_columns),131);
+    assert.equal(Number(report.mail_tables),7);
+    assert.equal(Number(report.columns_pending_cleanup),0);
+    assert.equal(report.live_mail_ready,true);
+    const bridge=readFileSync('scripts/recruitment/temporary_mail_compatibility.sql','utf8');
+    await db.exec(bridge);
+    await db.exec(bridge);
+    await db.query('select body_loaded,folder_kind,has_attachments,zoho_read,zoho_flagged from recruitment_mail_inbox limit 1');
+    await db.query('select mailbox from candidate_resume_mail_items limit 1');
+    await db.exec(readFileSync('scripts/recruitment/20261218000005_live_mail_cleanup.sql','utf8'));
+    assert.deepEqual((await db.query('select id from recruitment_mail_messages order by id')).rows,before);
+    const base={folder_id:'123',sender:'someone@example.test',recipient:'hr@example.test',received_at:'2026-12-17T00:00:00Z',subject:'News',body:'Never store this'};
+    await ingest([{...base,message_id:'skip',signal:'skip'},{...base,message_id:'ref',reference:true},{...base,message_id:'hire',signal:'review'}]);
+    assert.deepEqual((await db.query("select message_id,body,task_id is not null as tracked from recruitment_mail_inbox where message_id in ('skip','ref','hire') order by message_id")).rows,
+      [{message_id:'hire',body:'',tracked:true},{message_id:'ref',body:'',tracked:false}]);
+    for(let i=0;i<2;i++) await db.query("select recruitment_mail_task($1,id) from recruitment_mail_messages where message_id='ref'",[ORG]);
+    assert.deepEqual((await db.query("select ai_status from recruitment_mail_tasks where thread_key='ref'")).rows,[{ai_status:'done'}]);
+    const d=draft();await saveEmailDraft(client,ORG,USER,d);
+    assert.equal((await listEmails(client,ORG,CONN,{status:'draft'})).messages.some(m=>m.id===d.id),true);
   });
 });
