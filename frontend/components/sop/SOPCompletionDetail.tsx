@@ -6,6 +6,7 @@ import Skeleton from '@/frontend/components/ui/Skeleton';
 import { motion } from 'framer-motion';
 import { ChevronLeft, User, Calendar, CheckCircle2, Circle, Camera, Clock, Eye, Video, Play, ThumbsDown, Minus, ThumbsUp, Paperclip, Loader2, X, MapPin, ShieldCheck, Check, XCircle, MessageSquare, Image as ImageIcon, AlertCircle } from 'lucide-react';
 import ImagePreviewModal from '@/frontend/components/shared/ImagePreviewModal';
+import PersonIdentity from '@/frontend/components/shared/PersonIdentity';
 import VideoPreviewModal from '@/frontend/components/shared/VideoPreviewModal';
 import CameraCaptureModal from '@/frontend/components/shared/CameraCaptureModal';
 import VideoCaptureModal from '@/frontend/components/shared/VideoCaptureModal';
@@ -548,7 +549,7 @@ const SOPCompletionDetail: React.FC<SOPCompletionDetailProps> = ({ completionId,
                         <div className="flex items-center gap-1 text-slate-400">
                             <User size={10} />
                             <span className="text-[8px] md:text-[9px] font-black uppercase tracking-widest truncate max-w-[100px] md:max-w-[150px]">
-                                {completion.user?.full_name || 'System User'}
+                                <PersonIdentity userId={completion.completed_by} name={completion.user?.full_name || 'System User'} />
                             </span>
                         </div>
                     </div>
@@ -760,7 +761,7 @@ const SOPCompletionDetail: React.FC<SOPCompletionDetailProps> = ({ completionId,
                                             <div className="flex items-center gap-1 text-slate-400">
                                                 <User size={9} />
                                                 <span className="text-[8px] md:text-[9px] font-black uppercase tracking-widest">
-                                                    {item.checked_by_user?.full_name || completion.user?.full_name || 'System User'}
+                                                    <PersonIdentity userId={item.checked_by_user ? item.checked_by : completion.completed_by} name={item.checked_by_user?.full_name || completion.user?.full_name || 'System User'} />
                                                 </span>
                                             </div>
                                             {item.checked_at && (

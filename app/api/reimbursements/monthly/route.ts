@@ -13,7 +13,7 @@ const columns = `id, month, requester_id, manager_id, revision, status, expenses
     property_id, approval_steps, current_step, payer_ids, submitted_at, paid_at,
     requester:users!reimbursement_monthly_claims_requester_id_fkey(full_name),
     manager:users!reimbursement_monthly_claims_manager_id_fkey(full_name),
-    paid_by_user:users!reimbursement_monthly_claims_paid_by_fkey(full_name),
+    paid_by_user:users!reimbursement_monthly_claims_paid_by_fkey(id, full_name),
     property:properties!reimbursement_monthly_claims_property_id_fkey(name)`;
 type Tab = 'mine' | 'history' | 'team' | 'all';
 

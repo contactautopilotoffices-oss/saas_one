@@ -136,7 +136,7 @@ export type Claim = {
     paid_at?: string | null;
     requester?: { full_name: string | null } | null;
     manager?: { full_name: string | null } | null;
-    paid_by_user?: { full_name: string | null } | null;
+    paid_by_user?: { id?: string; full_name: string | null } | null;
     property?: { name: string | null } | null;
     payers?: Person[];
 };

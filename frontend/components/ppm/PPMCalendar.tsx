@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useDataCache } from '@/frontend/context/DataCacheContext';
+import PersonIdentity from '@/frontend/components/shared/PersonIdentity';
 import { ChevronLeft, ChevronRight, ChevronDown, Upload, X, CheckCircle2, Clock, AlertCircle, SkipForward, Loader2, FileSpreadsheet, CalendarDays, Camera, FileText, Receipt, Building2, LayoutDashboard, Maximize2, ExternalLink, Eye, Download, Pencil, Plus, Trash2, History } from 'lucide-react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '@/frontend/context/AuthContext';
@@ -844,7 +845,7 @@ export default function PPMCalendar({ organizationId, propertyId, properties = [
                                                         {task.remark && <p className="text-xs text-slate-600 italic mt-1 bg-white/60 p-1.5 rounded-lg border border-slate-100">"{task.remark}"</p>}
                                                         {task.status === 'done' && task.attachments?.completed_by_name && (
                                                             <p className="text-[11px] text-emerald-600 font-bold mt-1">
-                                                                Completed by {task.attachments.completed_by_name}
+                                                                Completed by <PersonIdentity userId={task.attachments.completed_by || task.completed_by} name={task.attachments.completed_by_name} />
                                                             </p>
                                                         )}
                                                         {task.verification_status === 'submitted' && (
@@ -923,7 +924,7 @@ export default function PPMCalendar({ organizationId, propertyId, properties = [
                                     <p className="text-emerald-700 font-semibold mt-1">
                                         <span className="font-bold">Status:</span> Done
                                         {selectedTask.done_date && ` on ${new Date(selectedTask.done_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}`}
-                                        {selectedTask.attachments?.completed_by_name && ` by ${selectedTask.attachments.completed_by_name}`}
+                                        {selectedTask.attachments?.completed_by_name && <> by <PersonIdentity userId={selectedTask.attachments.completed_by || selectedTask.completed_by} name={selectedTask.attachments.completed_by_name} /></>}
                                     </p>
                                 )}
                             </div>
@@ -1327,7 +1328,7 @@ export default function PPMCalendar({ organizationId, propertyId, properties = [
                                         <div className="w-2 h-2 rounded-full bg-emerald-500 mt-1.5 shrink-0" />
                                         <div className="flex-1 min-w-0">
                                             <p className="font-bold text-slate-800">
-                                                Created by {selectedTask.attachments?.created_by_name || selectedTask.maker || 'Team Member'}
+                                                Created by {selectedTask.attachments?.created_by_name ? <PersonIdentity userId={selectedTask.attachments.created_by} name={selectedTask.attachments.created_by_name} /> : selectedTask.maker || 'Team Member'}
                                             </p>
                                             <p className="text-[11px] text-slate-400 mt-0.5">
                                                 {selectedTask.attachments?.created_at
@@ -1345,7 +1346,7 @@ export default function PPMCalendar({ organizationId, propertyId, properties = [
                                                 <div className="w-2 h-2 rounded-full bg-blue-500 mt-1.5 shrink-0" />
                                                 <div className="flex-1 min-w-0">
                                                     <p className="font-bold text-slate-800">
-                                                        Updated by {log.user_name || 'Team Member'}
+                                                        Updated by {log.user_name ? <PersonIdentity userId={log.user_id} name={log.user_name} /> : 'Team Member'}
                                                     </p>
                                                     <p className="text-[11px] text-slate-600 mt-0.5">{log.details}</p>
                                                     <p className="text-[10px] text-slate-400 mt-0.5">
@@ -1361,7 +1362,7 @@ export default function PPMCalendar({ organizationId, propertyId, properties = [
                                             <div className="w-2 h-2 rounded-full bg-emerald-600 mt-1.5 shrink-0" />
                                             <div className="flex-1 min-w-0">
                                                 <p className="font-bold text-emerald-800">
-                                                    Marked Done{selectedTask.attachments?.completed_by_name ? ` by ${selectedTask.attachments.completed_by_name}` : ''}
+                                                    Marked Done{selectedTask.attachments?.completed_by_name ? <> by <PersonIdentity userId={selectedTask.attachments.completed_by || selectedTask.completed_by} name={selectedTask.attachments.completed_by_name} /></> : ''}
                                                 </p>
                                                 <p className="text-[11px] text-emerald-700 mt-0.5">
                                                     {selectedTask.done_date ? `Completion Date: ${selectedTask.done_date}` : ''}
@@ -1977,7 +1978,7 @@ export default function PPMCalendar({ organizationId, propertyId, properties = [
 
                                                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600">
                                                     <span className="font-semibold text-slate-800">
-                                                        By: <span className="font-black text-primary">{log.actor_name}</span>
+                                                        By: <span className="font-black text-primary"><PersonIdentity userId={log.event_by} name={log.actor_name} /></span>
                                                     </span>
                                                     {log.planned_date && (
                                                         <span className="text-slate-500">Planned: {log.planned_date}</span>
