@@ -23,6 +23,8 @@ import AiAccessSettings from '@/frontend/components/ai-layer/AiAccessSettings';
 import McpToolAccessSettings from '@/frontend/components/mcp/McpToolAccessSettings';
 import VoiceSetup from '@/frontend/components/task-manager/voice/VoiceSetup';
 
+const LobbySettings = React.lazy(() => import('./LobbySettings'));
+
 interface RoleInfo {
     role: string;
     entityName: string;
@@ -31,9 +33,10 @@ interface RoleInfo {
 
 interface SettingsViewProps {
     onUpdate?: () => void;
+    tech?: boolean;
 }
 
-export default function SettingsView({ onUpdate }: SettingsViewProps) {
+export default function SettingsView({ onUpdate, tech }: SettingsViewProps) {
     const { user } = useAuth();
     const { session } = useAppSession();
     const [isLoading, setIsLoading] = useState(true);
@@ -75,7 +78,7 @@ export default function SettingsView({ onUpdate }: SettingsViewProps) {
     const [cameraPerm, setCameraPerm] = useState<'granted' | 'denied' | 'prompt' | 'unsupported'>('prompt');
     const [revokeHint, setRevokeHint] = useState<'notif' | 'camera' | null>(null);
 
-    const [activeTab, setActiveTab] = useState<'profile' | 'omnichannel_notifications' | 'email_service' | 'whatsapp_service' | 'ai_access' | 'mcp_tools' | 'appearance' | 'voice'>('profile');
+    const [activeTab, setActiveTab] = useState<'profile' | 'omnichannel_notifications' | 'email_service' | 'whatsapp_service' | 'ai_access' | 'mcp_tools' | 'appearance' | 'voice' | 'lobby'>('profile');
 
     useEffect(() => {
         // Notification permission
@@ -489,6 +492,11 @@ export default function SettingsView({ onUpdate }: SettingsViewProps) {
                 >
                     <Video className="w-4 h-4" /> Appearance & Wallpaper
                 </button>
+
+                {tech && <button type="button" onClick={() => setActiveTab('lobby')}
+                    className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs whitespace-nowrap ${activeTab === 'lobby' ? 'bg-primary text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}>
+                    <Video className="w-4 h-4" /> Meeting Assistant
+                </button>}
 
                 {/* LiveVoice ID (owner 2026-11-02): anyone can set up their own voice for the Meeting Assistant */}
                 <button
@@ -1033,6 +1041,8 @@ export default function SettingsView({ onUpdate }: SettingsViewProps) {
                     <VoiceSetup />
                 </section>
             )}
+
+            {tech && activeTab === 'lobby' && <React.Suspense fallback="Loading guest lobby…"><LobbySettings /></React.Suspense>}
 
             {/* Appearance Tab */}
             {activeTab === 'appearance' && (
