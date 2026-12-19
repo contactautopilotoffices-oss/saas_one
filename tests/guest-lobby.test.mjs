@@ -13,7 +13,7 @@ test('guest preview, slideshow, waiting and withdrawal on desktop and mobile', a
             import GuestCall from './frontend/components/task-manager/meetings/GuestCall';
             import LobbySettings from './frontend/components/dashboard/LobbySettings';
             createRoot(document.getElementById('root')).render(location.pathname === '/settings' ? <LobbySettings /> : <GuestCall token="fixture" />);` },
-        bundle: true, write: false, outfile: 'app.js', jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}' },
+        bundle: true, write: false, outfile: 'app.js', external: ['/call/*', '/guest-lobby/autopilot.png'], jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}' },
     });
     const css = await postcss([tailwind()]).process(await readFile('app/globals.css', 'utf8'), { from: 'app/globals.css' });
     const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH,

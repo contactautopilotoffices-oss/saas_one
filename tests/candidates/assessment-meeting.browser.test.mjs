@@ -14,7 +14,7 @@ test('assessment buttons, meeting notes and hidden HR bot on desktop and phone',
     import VideoCall from './frontend/components/task-manager/meetings/VideoCall';
     const record = {id:'record',candidateId:'candidate',fullName:'Asha Rao',email:'asha@example.test',phone:'9876543210',blacklisted:false};
     createRoot(document.getElementById('root')).render(<><HrAssistantBot/>{location.pathname === '/test-ended-call' ? <VideoCall meetingId="meeting"/> : location.pathname === '/test-notes' ? <InterviewsList orgId="org" record={record} nonce={0}/> : <AssessmentSender orgId="org" record={record} onSent={()=>{}} onClose={()=>{}}/>}</>);`, loader: 'tsx', resolveDir: process.cwd() },
-    bundle: true, jsx: 'automatic', write: false, format: 'iife', platform: 'browser', tsconfig: resolve('tsconfig.json'), define: { 'process.env.NODE_ENV': '"development"', 'process.env': '{}' }, plugins: [{ name: 'auth-fixtures', setup(b) {
+    bundle: true, jsx: 'automatic', write: false, loader: { '.css': 'empty' }, format: 'iife', platform: 'browser', tsconfig: resolve('tsconfig.json'), define: { 'process.env.NODE_ENV': '"development"', 'process.env': '{}' }, plugins: [{ name: 'auth-fixtures', setup(b) {
       b.onResolve({ filter: /^next\/navigation$/ }, a => ({ path: a.path, namespace: 'mock' }));
       b.onResolve({ filter: /\/context\/AuthContext$/ }, a => ({ path: a.path, namespace: 'mock' }));
       b.onLoad({ filter: /.*/, namespace: 'mock' }, a => ({ loader: 'js', contents: a.path.includes('AuthContext') ? `export const useAuth=()=>({user:{id:'hr',email:'hr@example.test'},membership:{org_id:'org',role:'hr'}});` : `export const usePathname=()=>location.pathname; export const useParams=()=>({}); export const useRouter=()=>({push:()=>{}}); export const useSearchParams=()=>new URLSearchParams(location.search);` }));
@@ -39,7 +39,7 @@ test('assessment buttons, meeting notes and hidden HR bot on desktop and phone',
             const facts = Object.fromEntries(['currentInhand', 'expectedInhand', 'noticePeriodDays', 'location', 'reasonForChange'].map(key => [key, { value: null, quote: null, at: null }]));
             return Response.json({ interviews: [{
               id: 'interview', meetingId: 'meeting', round: 'L1', at: '2026-11-22T10:00', status: interviewStatus, followUpId: 'follow-up',
-              scorecards: [{ id: 'card', panelName: 'Alex', submittedAt: null, ratings: {} }],
+              scorecards: [{ id: 'card', panelName: 'Alex', requestedAt: '2026-11-22T10:00:00Z', submittedAt: null, ratings: {} }],
               meeting: { status: 'ready', summary: { summary: 'Available after thirty days.', decisions: ['Proceed to L2.'], openQuestions: ['Confirm date.'] } },
               analysis: { id: 'analysis', status: 'done', appliedFacts: [], result: { summary: 'Clear answers on availability.', overallSentiment: 'positive', sentimentConfidence: 'high', interestLevel: 'high', concerns: [], redFlags: [], timeline: [], facts } },
             }] });

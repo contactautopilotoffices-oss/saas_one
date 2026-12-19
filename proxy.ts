@@ -166,6 +166,7 @@ export async function proxy(request: NextRequest) {
                        // Keep the trailing slash. The token is the only key; it shows only that interview.
         '/offer/',     // A candidate's letter of intent (/offer/<token>): the letter, the breakup, Accept / Decline (owner 2026-11-24).
                        // Keep the trailing slash. The token is the only key; it shows only that offer.
+        '/call/400Regular.woff', '/call/700Bold.woff',
         '/guest-lobby/chime.wav',
         '/guest/',     // Meeting Assistant guest links (/guest/<secret>) — people without a login ask to join an
                        // online meeting; staff let them in (stage 2, owner 2026-11-18). Keep the trailing slash.

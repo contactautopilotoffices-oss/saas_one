@@ -123,7 +123,7 @@ export class OnlineMeetingService {
         return {
             meeting: {
                 id: m.id, title: m.title, status: m.status, scheduledFor: m.scheduled_for ?? null, confidential: m.confidential,
-                hostName: (host?.full_name as string | undefined) || 'Someone', isHost: m.created_by === userId,
+                hostId: m.created_by, hostName: (host?.full_name as string | undefined) || 'Someone', isHost: m.created_by === userId,
                 open: this.isOpen(m), startedAt: m.online?.startedAt ?? null, problem: m.online?.problem ?? null,
                 purpose: m.purpose === 'interview' ? 'interview' : null,
                 // Owner 2026-11-24: after the call the page opens the notes; they live in this Meeting Assistant space,
@@ -299,31 +299,44 @@ export class OnlineMeetingService {
     /** Let a waiting guest in, refuse them, or remove one already let in. Anyone who may join the meeting can. */
     static async decideGuestRequest(userId: string, id: string, spaces: ReadonlySet<MeetingSpace>, guestId: unknown, decision: unknown) {
         if (decision !== 'admit' && decision !== 'deny' && decision !== 'remove') throw new MeetingError(400, 'Unknown choice.');
-        if (typeof guestId !== 'string' || !isUuid(guestId)) throw new MeetingError(400, 'Unknown guest.');
+        const bulk = Array.isArray(guestId);
+        const ids = bulk ? guestId : [guestId];
+        if ((bulk && decision !== 'admit') || !ids.length || ids.length > MAX_WAITING || !ids.every(isUuid) || new Set(ids).size !== ids.length) {
+            throw new MeetingError(400, 'Invalid guest selection.');
+        }
         const m = await this.joinable(userId, id, spaces);
         if (!this.isOpen(m)) throw new MeetingError(409, 'This meeting has ended.', 'ENDED');
-        // The three possible answers are named, so TypeScript does not narrow them to the first one (Vercel build error)
-        const out = await this.locked<'missing' | 'answered' | GuestEntry>(id, async row => {
+        const out = await this.locked(id, async row => {
+            if (!canJoin(row, userId, spaces)) throw NOT_FOUND();
+            if (!this.isOpen(row)) throw new MeetingError(409, 'This meeting has ended.', 'ENDED');
             const online: OnlineState = { room: roomNameFor(id), ...(row.online ?? {}) };
-            const guest = (online.guests ?? []).find(g => g.id === guestId);
-            if (!guest) return { result: 'missing' as const };
-            const next = decideGuest(guest, decision, userId, new Date().toISOString());
-            if (!next) return { result: 'answered' as const };
-            online.guests = (online.guests ?? []).map(g => (g.id === guestId ? next : g));
-            // A guest let in is named in the notes like a typed-in name (the speech service and the notes use the names)
-            const names = row.extra_names ?? [];
-            const patch = decision === 'admit' && !names.includes(next.name) && names.length < 30 ? { extra_names: [...names, next.name] } : undefined;
-            return { online, patch, result: next };
+            const changed: GuestEntry[] = [];
+            const now = new Date().toISOString();
+            // Only the confirmed requests still waiting under the lock can be admitted.
+            online.guests = (online.guests ?? []).map(g => {
+                if (!ids.includes(g.id)) return g;
+                const next = decideGuest(g, decision, userId, now);
+                if (!next) return g;
+                changed.push(next);
+                return next;
+            });
+            if (!changed.length) {
+                if (!bulk && !online.guests.some(g => g.id === guestId)) throw new MeetingError(404, 'That guest is no longer on the list.');
+                throw new MeetingError(409, bulk ? 'These requests are no longer pending.' : 'Someone has already answered that request.');
+            }
+            const names = [...(row.extra_names ?? [])];
+            if (decision === 'admit') {
+                for (const g of changed) if (names.length < 30 && !names.includes(g.name)) names.push(g.name);
+            }
+            return { online, patch: decision === 'admit' ? { extra_names: names } : undefined, result: changed };
         });
-        if (out === null) throw new MeetingError(503, 'The meeting is busy. Please try again in a moment.');
-        if (out === 'missing') throw new MeetingError(404, 'That guest is no longer on the list.');
-        if (out === 'answered') throw new MeetingError(409, 'Someone has already answered that request.');
+        if (!out) throw new MeetingError(503, 'The meeting is busy. Please try again in a moment.');
         if (decision === 'remove') {
             const rooms = roomClient();
-            await rooms?.removeParticipant(m.online?.room || roomNameFor(id), guestIdentity(out.id)).catch(err => console.warn('[OnlineMeeting] removeParticipant:', short(err)));
+            await rooms?.removeParticipant(m.online?.room || roomNameFor(id), guestIdentity(out[0].id)).catch(err => console.warn('[OnlineMeeting] removeParticipant:', short(err)));
         }
-        await TaskDatabaseService.logAudit({ eventType: 'meeting_guest_decided', actorId: userId, details: { meetingId: id, guestId: out.id, decision } });
-        return { ok: true };
+        await Promise.all(out.map(g => TaskDatabaseService.logAudit({ eventType: 'meeting_guest_decided', actorId: userId, details: { meetingId: id, guestId: g.id, decision } })));
+        return { ok: true, changed: out.map(g => g.id) };
     }
 
     // The guest's side (public: the link's secret is the only key, plus each guest's own key)
@@ -402,7 +415,7 @@ export class OnlineMeetingService {
     static async guestStatus(token: unknown, guestId: unknown, key: unknown) {
         const m = await this.byGuestToken(token);
         const g = this.guestOf(m, guestId, key);
-        return { state: g.state, open: this.isOpen(m) };
+        return { state: g.state, open: this.isOpen(m), recording: leaseAlive(m.online?.recorder, Date.now()) };
     }
 
     /** A call token for a guest who was let in. Their name is shown with "(guest)"; no agent is sent into the room. */

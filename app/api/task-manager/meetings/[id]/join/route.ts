@@ -20,6 +20,7 @@ export const dynamic = 'force-dynamic';
  *   POST { action: 'upload_urls', segment, from, count, mimeType }  upload links for the recording browser's pieces
  *   POST { action: 'end' }     the creator ends the call for everyone
  *   POST { action: 'guest_decide', guestId, decision }      stage 2: 'admit' | 'deny' a waiting guest, or 'remove' one
+ *   POST { action: 'guest_admit_many', guestIds }          admits only those selected who are still waiting
  */
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -54,6 +55,9 @@ export async function POST(request: NextRequest, { params }: Ctx) {
             case 'recorder': return NextResponse.json({ success: true, ...(await OnlineMeetingService.recorderBeat(me.userId, id, me.spaces, { segment: body.segment, pieces: body.pieces })) });
             case 'recorder_done': return NextResponse.json({ success: true, ...(await OnlineMeetingService.recorderDone(me.userId, id, me.spaces, { segment: body.segment, pieces: body.pieces, cannot: body.cannot })) });
             case 'upload_urls': return NextResponse.json({ success: true, ...(await OnlineMeetingService.uploadUrls(me.userId, id, me.spaces, { segment: body.segment, from: body.from, count: body.count, mimeType: body.mimeType })) });
+            case 'guest_admit_many':
+                if (!Array.isArray(body.guestIds)) return NextResponse.json({ success: false, error: 'Choose the waiting guests.' }, { status: 400 });
+                return NextResponse.json({ success: true, ...(await OnlineMeetingService.decideGuestRequest(me.userId, id, me.spaces, body.guestIds, 'admit')) });
             case 'guest_decide': return NextResponse.json({ success: true, ...(await OnlineMeetingService.decideGuestRequest(me.userId, id, me.spaces, body.guestId, body.decision)) });
             default: return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
         }
