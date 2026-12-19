@@ -3,6 +3,7 @@ import { TaskManagerAuth } from '@/app/api/task-manager/_shared/adminGuard';
 import { meetingFail } from '@/app/api/task-manager/_shared/meetingFail';
 import { meetingSpacesFor } from '@/app/api/task-manager/_shared/meetingGuard';
 import { OnlineMeetingService } from '@/task-manager/meetings/OnlineMeetingService';
+import { lobbyImages } from '@/backend/lib/meetings/lobby';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +17,7 @@ export const dynamic = 'force-dynamic';
  * The page shows "This call will be recorded" before anyone joins and sends `consent: true` with the request.
  *   GET                                         the meeting's name, host, time, whether it is open and ready, staffMeetingId
  *   POST { action: 'ask', name, consent: true } ask to join (agreeing to the recording) → { guestId, key }
+ *   POST { action: 'cancel', guestId, key }     withdraw a waiting request
  *   POST { action: 'status', guestId, key }     waiting / admitted / denied / removed, and whether it is still open
  *   POST { action: 'token', guestId, key }      a call token, once let in
  *   POST { action: 'connected', guestId, key }  in the call: the meeting goes live and recording starts if needed
@@ -30,7 +32,8 @@ export async function GET(_request: NextRequest, { params }: Ctx) {
         // Signed in? Only then is the team's screen offered (a signed-out visitor is simply a guest)
         const user = await TaskManagerAuth.currentUser().catch(() => null);
         const staffMeetingId = user ? await OnlineMeetingService.staffMeetingFor(token, user.id, await meetingSpacesFor(user.id)) : null;
-        return NextResponse.json({ success: true, ...info, staffMeetingId });
+        const images = info.meeting.open ? await lobbyImages().catch(() => []) : [];
+        return NextResponse.json({ success: true, ...info, staffMeetingId, backgrounds: images.map(i => i.url) });
     } catch (err) {
         return meetingFail(err, 'MeetingGuestAPI');
     }
@@ -41,6 +44,9 @@ export async function POST(request: NextRequest, { params }: Ctx) {
         const { token } = await params;
         const body = (await request.json().catch(() => null)) ?? {};
         switch (body.action) {
+            case 'cancel':
+                await OnlineMeetingService.guestCancel(token, body.guestId, body.key);
+                return NextResponse.json({ success: true });
             case 'ask': return NextResponse.json({ success: true, ...(await OnlineMeetingService.guestAsk(token, { name: body.name, consent: body.consent })) });
             case 'status': return NextResponse.json({ success: true, ...(await OnlineMeetingService.guestStatus(token, body.guestId, body.key)) });
             case 'token': return NextResponse.json({ success: true, ...(await OnlineMeetingService.guestCallToken(token, body.guestId, body.key)) });

@@ -92,9 +92,10 @@ export class OnlineMeetingService {
             if (!m) { await sleep(700); continue; }
             try {
                 const out = await fn(m);
-                await supabaseAdmin.from('meeting_notes')
+                const saved = await supabaseAdmin.from('meeting_notes')
                     .update({ ...(out.patch ?? {}), ...(out.online ? { online: out.online } : {}), lease_until: null, updated_at: new Date().toISOString() })
-                    .eq('id', id).eq('lease_until', lease);
+                    .eq('id', id).eq('lease_until', lease).select('id').single();
+                if (saved.error) throw new MeetingError(503, 'Could not save the meeting change. Please try again.');
                 return out.result;
             } catch (err) {
                 await supabaseAdmin.from('meeting_notes').update({ lease_until: null }).eq('id', id).eq('lease_until', lease);
@@ -382,6 +383,19 @@ export class OnlineMeetingService {
         if (out === 'full') throw new MeetingError(429, 'Too many people are waiting to join. Please try again in a few minutes.');
         await TaskDatabaseService.logAudit({ eventType: 'meeting_guest_asked', details: { meetingId: m.id, guestId: entry.id, consent: true } });
         return { guestId: entry.id, key: entry.key };
+    }
+
+    static async guestCancel(token: unknown, guestId: unknown, key: unknown) {
+        const m = await this.byGuestToken(token);
+        this.guestOf(m, guestId, key);
+        const cancelled = await this.locked(m.id, async row => {
+            if (!row.online || row.online.guestToken !== token) throw NOT_FOUND();
+            const guest = this.guestOf(row, guestId, key);
+            if (guest.state !== 'waiting') return { result: false };
+            return { online: { ...row.online, guests: row.online.guests?.filter(g => g.id !== guest.id) }, result: true };
+        });
+        if (cancelled === null) throw new MeetingError(503, 'The meeting is busy. Please try again.');
+        if (!cancelled) throw new MeetingError(409, 'The host has already answered.', 'ANSWERED');
     }
 
     /** The guest page polls this while waiting: their answer, and whether the meeting is still open. */

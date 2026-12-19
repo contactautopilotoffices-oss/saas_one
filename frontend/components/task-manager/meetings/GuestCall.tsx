@@ -15,14 +15,16 @@
  * waiting list. The server decides everything: /api/public/meetings/<secret>.
  */
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { LiveKitRoom, RoomAudioRenderer } from '@livekit/components-react';
-import { Clock, Loader2, Mic, MicOff, PhoneOff, RotateCcw, ShieldCheck, Video, VideoOff, XCircle } from 'lucide-react';
+import { Clock, Loader2, PhoneOff, RotateCcw, XCircle } from 'lucide-react';
 import { call, niceDateTime } from './api';
 import VideoCall, { CallScreen } from './VideoCall';
+import GuestLobby from './GuestLobby';
+import { initialDevices } from './LobbyDevices';
 
-interface Info { meeting: { title: string; hostName: string; scheduledFor: string | null; open: boolean }; ready: boolean; staffMeetingId: string | null }
-type Mine = { guestId: string; key: string; name: string };
+interface Info { backgrounds: string[]; meeting: { title: string; hostName: string; scheduledFor: string | null; open: boolean }; ready: boolean; staffMeetingId: string | null }
+type Mine = { guestId: string; key: string; name: string; mic?: boolean; cam?: boolean };
 type GuestState = 'waiting' | 'admitted' | 'denied' | 'removed';
 type Stage = 'form' | 'waiting' | 'connecting' | 'call' | 'left' | 'refused' | 'removed' | 'ended' | 'gone';
 
@@ -34,7 +36,7 @@ function readMine(token: string): Mine | null {
     try {
         const raw = sessionStorage.getItem(storeKey(token));
         const v = raw ? JSON.parse(raw) : null;
-        return v && typeof v.guestId === 'string' && typeof v.key === 'string' ? v : null;
+        return v && typeof v.guestId === 'string' && typeof v.key === 'string' && typeof v.name === 'string' ? v : null;
     } catch { return null; }
 }
 function saveMine(token: string, mine: Mine | null) {
@@ -50,8 +52,8 @@ export default function GuestCall({ token }: { token: string }) {
     const [stage, setStage] = useState<Stage>('form');
     const [mine, setMine] = useState<Mine | null>(null);
     const [name, setName] = useState('');
-    const [camOn, setCamOn] = useState(true);
-    const [micOn, setMicOn] = useState(true);
+    const [devices, setDevices] = useState(initialDevices);
+    const cancelledId = useRef<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [conn, setConn] = useState<{ url: string; token: string } | null>(null);
     const [recorded, setRecorded] = useState(true);
@@ -62,16 +64,26 @@ export default function GuestCall({ token }: { token: string }) {
         void call<Info>(apiUrl(token)).then(r => {
             if (!live) return;
             if (!r.ok) { setError(r.error); setStage(r.code === 'LINK_OFF' ? 'gone' : 'form'); return; }
-            setInfo({ meeting: r.meeting, ready: r.ready, staffMeetingId: r.staffMeetingId ?? null });
+            setInfo({ backgrounds: r.backgrounds ?? [], meeting: r.meeting, ready: r.ready, staffMeetingId: r.staffMeetingId ?? null });
             const saved = readMine(token);
-            if (saved) { setMine(saved); setName(saved.name); setStage('waiting'); }
+            if (saved) {
+                setDevices({ ...initialDevices, mic: saved.mic === true, cam: saved.cam === true });
+                setMine(saved);
+                setName(saved.name);
+                setStage('waiting');
+            }
         });
         return () => { live = false; };
     }, [token]);
 
+    useEffect(() => {
+        if (stage === 'waiting' && mine) saveMine(token, { ...mine, mic: devices.mic, cam: devices.cam });
+    }, [stage, mine, token, devices.mic, devices.cam]);
+
     /** Ask for a call token and go into the call. */
     const enter = useCallback(async (m: Mine) => {
         const r = await call<{ url: string; token: string }>(apiUrl(token), { action: 'token', guestId: m.guestId, key: m.key });
+        if (cancelledId.current === m.guestId) return;
         if (!r.ok) { setError(r.error); setStage(r.code === 'ENDED' ? 'ended' : 'waiting'); return; }
         setConn({ url: r.url, token: r.token });
         setStage('connecting');
@@ -79,7 +91,7 @@ export default function GuestCall({ token }: { token: string }) {
 
     // While waiting: ask every few seconds whether someone let us in
     useEffect(() => {
-        if (stage !== 'waiting' || !mine) return;
+        if (stage !== 'waiting' || !mine || busy) return;
         let live = true;
         let timer: ReturnType<typeof setTimeout> | null = null;
         const tick = async () => {
@@ -99,7 +111,24 @@ export default function GuestCall({ token }: { token: string }) {
         };
         void tick();
         return () => { live = false; if (timer) clearTimeout(timer); };
-    }, [stage, mine, token, enter]);
+    }, [stage, mine, token, enter, busy]);
+
+    const cancel = async () => {
+        if (!mine || busy) return;
+        cancelledId.current = mine.guestId;
+        setBusy(true);
+        setError(null);
+        const r = await call(apiUrl(token), { action: 'cancel', guestId: mine.guestId, key: mine.key });
+        setBusy(false);
+        if (!r.ok && r.code !== 'NO_REQUEST' && r.code !== 'ANSWERED') {
+            cancelledId.current = null;
+            setError(r.error);
+            return;
+        }
+        saveMine(token, null);
+        setMine(null);
+        setStage('form');
+    };
 
     const ask = async () => {
         if (busy) return;
@@ -109,7 +138,6 @@ export default function GuestCall({ token }: { token: string }) {
         setBusy(false);
         if (!r.ok) { setError(r.error); if (r.code === 'ENDED') setStage('ended'); if (r.code === 'LINK_OFF') setStage('gone'); return; }
         const m = { guestId: r.guestId, key: r.key, name: name.trim() };
-        saveMine(token, m);
         setMine(m);
         setStage('waiting');
     };
@@ -129,8 +157,13 @@ export default function GuestCall({ token }: { token: string }) {
 
     if ((stage === 'connecting' || stage === 'call') && conn) {
         return (
-            <LiveKitRoom serverUrl={conn.url} token={conn.token} connect audio={micOn} video={camOn}
-                options={{ adaptiveStream: true, dynacast: true }}
+            <LiveKitRoom serverUrl={conn.url} token={conn.token} connect audio={devices.mic} video={devices.cam}
+                options={{
+                    adaptiveStream: true, dynacast: true,
+                    audioCaptureDefaults: devices.audioinput ? { deviceId: devices.audioinput } : undefined,
+                    videoCaptureDefaults: devices.videoinput ? { deviceId: devices.videoinput } : undefined,
+                    audioOutput: devices.audiooutput ? { deviceId: devices.audiooutput } : undefined,
+                }}
                 onConnected={() => {
                     setStage('call');
                     if (mine) void call<{ recording: boolean }>(apiUrl(token), { action: 'connected', guestId: mine.guestId, key: mine.key }, { timeoutMs: 45_000 })
@@ -144,6 +177,12 @@ export default function GuestCall({ token }: { token: string }) {
                 <RoomAudioRenderer />
             </LiveKitRoom>
         );
+    }
+
+    if (info?.meeting.open && (stage === 'waiting' || (stage === 'form' && info.ready))) {
+        return <GuestLobby meeting={info.meeting} backgrounds={info.backgrounds} name={name} setName={setName}
+            devices={devices} setDevices={setDevices} waiting={stage === 'waiting'} busy={busy} error={error}
+            onAction={stage === 'waiting' ? cancel : ask} />;
     }
 
     return (
@@ -180,34 +219,8 @@ export default function GuestCall({ token }: { token: string }) {
                                     </button>
                                 )}
                             </div>
-                        ) : stage === 'waiting' ? (
-                            <div className="space-y-3 rounded-xl bg-stone-100 p-4 text-center">
-                                <Clock className="mx-auto h-7 w-7 animate-pulse text-[var(--accent)]" />
-                                <p className="text-sm font-bold">Please wait, someone will let you in.</p>
-                                <p className="text-xs text-stone-600">You asked to join as {mine?.name ?? name}. Keep this page open.</p>
-                                {error && <p className="text-xs font-semibold text-red-800">{error}</p>}
-                            </div>
-                        ) : !info.ready ? (
-                            <p className="rounded-xl bg-amber-500/10 px-3 py-3 text-sm text-amber-900">Video calls are not ready yet. Please tell the person who invited you.</p>
                         ) : (
-                            <>
-                                <label className="block">
-                                    <span className="text-[10px] font-black uppercase tracking-widest text-stone-600">Your name</span>
-                                    <input value={name} onChange={e => setName(e.target.value)} maxLength={60} autoComplete="name" placeholder="As others should see it"
-                                        className="mt-1.5 w-full rounded-xl border border-stone-300 px-3.5 py-2.5" />
-                                </label>
-                                <div className="grid grid-cols-2 gap-2">
-                                    <Toggle on={micOn} onClick={() => setMicOn(v => !v)} on_={<Mic className="h-4 w-4" />} off_={<MicOff className="h-4 w-4" />} label={micOn ? 'Microphone on' : 'Microphone off'} />
-                                    <Toggle on={camOn} onClick={() => setCamOn(v => !v)} on_={<Video className="h-4 w-4" />} off_={<VideoOff className="h-4 w-4" />} label={camOn ? 'Camera on' : 'Camera off'} />
-                                </div>
-                                {error && <p className="rounded-xl bg-red-500/10 px-3 py-2 text-sm font-semibold text-red-800">{error}</p>}
-                                <button type="button" onClick={() => void ask()} disabled={busy || name.trim().length < 2}
-                                    className="rf-primary w-full">
-                                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />} Ask to join
-                                </button>
-                                {/* Owner 2026-11-18: a notice, no tick box */}
-                                <p className="flex items-center justify-center gap-1.5 text-xs font-semibold text-stone-600"><ShieldCheck className="h-3.5 w-3.5 text-[var(--accent)]" /> This call will be recorded</p>
-                            </>
+                            <p className="rounded-xl bg-amber-500/10 px-3 py-3 text-sm text-amber-900">Video calls are not ready yet. Please tell the person who invited you.</p>
                         )}
                     </>
                 )}
@@ -223,14 +236,5 @@ function End({ icon: Icon, title, text }: { icon: typeof Clock; title: string; t
             <p className="text-sm font-bold">{title}</p>
             <p className="text-xs text-stone-600">{text}</p>
         </div>
-    );
-}
-
-function Toggle({ on, onClick, on_, off_, label }: { on: boolean; onClick: () => void; on_: ReactNode; off_: ReactNode; label: string }) {
-    return (
-        <button type="button" onClick={onClick} aria-pressed={on}
-            className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-bold ${on ? 'border-[var(--accent)] bg-[var(--selection)] text-[var(--accent-dark)]' : 'border-stone-300 bg-white text-stone-600'}`}>
-            {on ? on_ : off_} {label}
-        </button>
     );
 }

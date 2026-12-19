@@ -344,7 +344,7 @@ export default function TechDashboard() {
                                     onViewChange={view => setQuery({ view })}
                                 />
                             )}
-                            {activeTab === 'settings' && <SettingsView />}
+                            {activeTab === 'settings' && <SettingsView tech />}
                             {activeTab === 'petty-cash' && org && <PettyCashDashboard orgId={org.id} />}
                             {activeTab === 'grievance' && org && <HRTicketsContent orgId={org.id} />}
                             {activeTab === 'tasks' && <TaskManagerSuperuserDashboard orgId={org?.id || ''} />}
