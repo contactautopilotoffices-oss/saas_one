@@ -56,7 +56,19 @@ export default function GuestCall({ token }: { token: string }) {
     const cancelledId = useRef<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [conn, setConn] = useState<{ url: string; token: string } | null>(null);
-    const [recorded, setRecorded] = useState(true);
+    const [recorded, setRecorded] = useState<boolean | null>(null);
+
+    useEffect(() => {
+        if (stage !== 'call' || !mine) return;
+        let active = true;
+        const check = async () => {
+            const r = await call<{ recording: boolean }>(apiUrl(token), { action: 'status', guestId: mine.guestId, key: mine.key }, { timeoutMs: 8000 });
+            if (active) setRecorded(r.ok ? r.recording : null);
+        };
+        void check();
+        const timer = setInterval(check, 10000);
+        return () => { active = false; clearInterval(timer); };
+    }, [stage, mine, token]);
 
     // The meeting, and a request this tab already made (a reload while waiting keeps the place)
     useEffect(() => {
@@ -165,15 +177,15 @@ export default function GuestCall({ token }: { token: string }) {
                     audioOutput: devices.audiooutput ? { deviceId: devices.audiooutput } : undefined,
                 }}
                 onConnected={() => {
+                    setRecorded(null);
                     setStage('call');
-                    if (mine) void call<{ recording: boolean }>(apiUrl(token), { action: 'connected', guestId: mine.guestId, key: mine.key }, { timeoutMs: 45_000 })
-                        .then(r => setRecorded(!r.ok || r.recording));
+                    if (mine) void call(apiUrl(token), { action: 'connected', guestId: mine.guestId, key: mine.key }, { timeoutMs: 45_000 });
                 }}
                 onDisconnected={() => void afterCall()}
                 onError={e => setError(e.message)}
                 className="fixed inset-0 z-50 flex flex-col bg-zinc-950 text-white">
                 <CallScreen title={info?.meeting.title ?? 'Meeting'} connecting={stage === 'connecting'} isHost={false}
-                    recordingProblem={recorded ? null : 'This call is not being recorded right now.'} />
+                    checkingRecording={recorded === null} recordingProblem={recorded === false ? 'This call is not being recorded right now.' : null} />
                 <RoomAudioRenderer />
             </LiveKitRoom>
         );

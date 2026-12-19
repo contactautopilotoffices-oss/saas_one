@@ -15,7 +15,7 @@
  *          Assistant stays on this screen.
  *
  * Stage 2 (owner 2026-11-18): inside the call the team sees the guest link and the people waiting to be let in
- * (GuestPanel), checked every few seconds. Guests have their own page (GuestCall.tsx) and reuse CallScreen.
+ * (CallAdmissions), checked every few seconds. Guests have their own page (GuestCall.tsx) and reuse CallScreen.
  *
  * Video runs through hosted LiveKit. The page only gets a token from FMS (/api/task-manager/meetings/<id>/join).
  * Owner 2026-11-19 (free LiveKit plan): the sound is recorded in a team member's browser (CallRecorder.tsx); the
@@ -31,9 +31,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { LiveKitRoom, RoomAudioRenderer } from '@livekit/components-react';
-import { ArrowLeft, ChevronDown, FileText, Loader2, Mic, MicOff, PhoneOff, RotateCcw, ShieldCheck, UserPlus, Video, VideoOff } from 'lucide-react';
-import { call, niceDateTime, type GuestsView, type MeetingSpace } from './api';
-import GuestPanel from './GuestPanel';
+import { ArrowLeft, FileText, Loader2, Mic, MicOff, PhoneOff, RotateCcw, ShieldCheck, Video, VideoOff } from 'lucide-react';
+import { call, niceDateTime, type MeetingSpace } from './api';
 import CallRecorder, { type CallRecordingState } from './CallRecorder';
 import { CallScreen } from './CallScreen';
 
@@ -41,15 +40,13 @@ export { CallScreen };
 
 interface Info {
     meeting: {
-        id: string; title: string; status: string; scheduledFor: string | null; confidential: boolean; hostName: string;
+        id: string; title: string; status: string; scheduledFor: string | null; confidential: boolean; hostName: string; hostId: string;
         isHost: boolean; open: boolean; startedAt: string | null; problem: string | null;
         purpose?: 'interview' | null;
         space?: MeetingSpace;
         canSeeNotes?: boolean;
     };
     setup: string[];
-    /** Stage 2: the guest link and the people who asked to join through it */
-    guests?: GuestsView;
 }
 type Conn = { url: string; token: string };
 type Stage = 'lobby' | 'connecting' | 'call' | 'left';
@@ -127,6 +124,8 @@ function VideoCallContent({ meetingId, onClose, notesWhere }: VideoCallProps) {
         const r = await call<Conn>(joinUrl(meetingId), { action: 'token', consent: true });
         setBusy(false);
         if (!r.ok) { setError(r.error); return; }
+        setRecState('checking');
+        setJoinProblem(null);
         setConn({ url: r.url, token: r.token });
         setStage('connecting');
     };
@@ -140,7 +139,6 @@ function VideoCallContent({ meetingId, onClose, notesWhere }: VideoCallProps) {
     }, [meetingId]);
 
     const endForEveryone = async () => {
-        if (!window.confirm('End the call for everyone? The notes are made from the recording.')) return;
         const r = await call(joinUrl(meetingId), { action: 'end' });
         if (!r.ok) { window.alert(r.error); return; }
         setEndedByHost(true);
@@ -157,7 +155,7 @@ function VideoCallContent({ meetingId, onClose, notesWhere }: VideoCallProps) {
                 className="fixed inset-0 z-50 flex flex-col bg-zinc-950 text-white">
                 <CallScreen title={info?.meeting.title ?? 'Meeting'} connecting={stage === 'connecting'} isHost={!!info?.meeting.isHost}
                     recordingProblem={recordingProblem} onRetryRecording={joinProblem ? () => void announce() : undefined} onEnd={() => void endForEveryone()}
-                    extra={<StaffGuests meetingId={meetingId} />}
+                    admissionsUrl={joinUrl(meetingId)} hostId={info?.meeting.hostId} checkingRecording={recState === 'checking'}
                     link={typeof window !== 'undefined' ? `${window.location.origin}/meet/${encodeURIComponent(meetingId)}` : undefined} />
                 <RoomAudioRenderer />
                 {announced && <CallRecorder meetingId={meetingId} endpoint={joinUrl(meetingId)} onState={setRecState} />}
@@ -293,47 +291,5 @@ function PreviewButton({ on, onClick, label, children }: { on: boolean; onClick:
             className={`flex h-12 w-12 items-center justify-center rounded-full border text-white transition-colors ${on ? 'border-white/60 bg-black/20 hover:bg-white/10' : 'border-transparent bg-red-600 hover:bg-red-500'}`}>
             {children}
         </button>
-    );
-}
-
-// ── inside the call ─────────────────────────────────────────────────────────
-
-/**
- * Stage 2: the guest link and the waiting list inside the call, for the team. Asks the server every few seconds;
- * opens by itself when someone is waiting.
- */
-function StaffGuests({ meetingId }: { meetingId: string }) {
-    const [guests, setGuests] = useState<GuestsView | null>(null);
-    const [open, setOpen] = useState(false);
-    const [tick, setTick] = useState(0);
-    useEffect(() => {
-        let live = true;
-        void call<Info>(joinUrl(meetingId)).then(r => { if (live && r.ok && r.guests) setGuests(r.guests); });
-        const t = setTimeout(() => setTick(n => n + 1), 4_000);
-        return () => { live = false; clearTimeout(t); };
-    }, [meetingId, tick]);
-    if (!guests) return null;
-    const waiting = guests.list.filter(g => g.state === 'waiting').length;
-    const inCall = guests.list.filter(g => g.state === 'admitted').length;
-    if (!waiting && !inCall) return null;
-    const shown = open || waiting > 0;
-    return (
-        <div className="px-4 pt-2">
-            <button type="button" onClick={() => setOpen(v => !v)} aria-expanded={shown}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-black ${waiting ? 'bg-amber-500/20 text-amber-100' : 'bg-white/5 text-zinc-300 hover:bg-white/10'}`}>
-                <UserPlus className="h-3.5 w-3.5" /> {waiting ? `${waiting} waiting to join` : 'Guests'}
-                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${shown ? 'rotate-180' : ''}`} />
-            </button>
-            {shown && (
-                <div className="mt-2 max-w-xl">
-                    <GuestPanel dark guests={guests} onAction={async body => {
-                        const r = await call(joinUrl(meetingId), body);
-                        if (!r.ok) return r.error;
-                        setTick(n => n + 1);
-                        return null;
-                    }} />
-                </div>
-            )}
-        </div>
     );
 }
