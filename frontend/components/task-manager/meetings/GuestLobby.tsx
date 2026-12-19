@@ -31,7 +31,7 @@ function Slideshow({ images }: { images: string[] }) {
             } catch {
                 if (active) setFailed(list => [...list, next]);
             }
-        }, 8000);
+        }, 5000);
         return () => { active = false; clearTimeout(timer); };
     }, [next, stopped]);
 

@@ -57,6 +57,7 @@ test('guest preview, slideshow, waiting and withdrawal on desktop and mobile', a
             }
         }
         await page.goto('http://localhost/guest/fixture');
+        await button('Pause slideshow').click();
         await page.locator('video').waitFor();
         await page.getByLabel('Your name').fill('Aarav Mehta');
         await checkDesktopFit();
@@ -83,7 +84,8 @@ test('guest preview, slideshow, waiting and withdrawal on desktop and mobile', a
         await button('Ask to join').click();
         await button('Cancel request').waitFor();
         await checkDesktopFit();
-        await page.locator('img[src$="boardroom.webp"]').waitFor({ timeout: 11000 });
+        await button('Play slideshow').click();
+        await page.locator('img[src$="boardroom.webp"]').waitFor({ timeout: 7000 });
         await page.reload();
         await page.getByText('AM', { exact: true }).waitFor();
         assert.equal(await button('Camera').getAttribute('aria-pressed'), 'false');
