@@ -83,7 +83,7 @@ it("enforces the round plan, panel feedback and manager selection, supports Hold
   } finally { await db.close(); }
 });
 
-it("suggests free working-day slots and blocks candidate, panel and application-meeting conflicts", async () => {
+it("suggests free slots seven days a week and blocks candidate, panel and application-meeting conflicts", async () => {
   const db = await freshDb();
   try {
     await db.query("insert into organizations(id) values ($1)", [org]);
@@ -100,7 +100,8 @@ it("suggests free working-day slots and blocks candidate, panel and application-
     await assert.rejects(requireInterviewSlot(client, org, [manager], "other", new Date("2026-11-25T10:30:00+05:30")), { status: 409 });
     await requireInterviewSlot(client, org, [manager], record.candidateId, new Date("2026-11-25T11:00:00+05:30"));
     const sunday = new Date("2026-11-29T09:00:00+05:30");
-    assert.ok((await suggestInterviewSlots(client, org, [], null, sunday, now))[0].startsWith("2026-11-30"));
+    assert.equal((await suggestInterviewSlots(client, org, [], null, sunday, now))[0], "2026-11-29T09:00");
+    assert.equal((await suggestInterviewSlots(client, org, [], null, sunday, sunday))[0], "2026-11-29T09:30");
   } finally { await db.close(); }
 });
 

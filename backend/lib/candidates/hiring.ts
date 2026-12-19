@@ -391,7 +391,7 @@ export async function rescheduleInterview(client: SupabaseClient, orgId: string,
   if (row.status === "done") throw new CandidateActionError(409, "This interview is marked done. Book a new one instead.");
   const when = istToInstant(parsed.data.at);
   const now = deps.now?.() ?? new Date();
-  if (!Number.isFinite(when.getTime()) || when.getTime() < now.getTime() - 10 * 60_000) throw new CandidateActionError(400, "The new time is in the past.");
+  if (!Number.isFinite(when.getTime()) || when <= now) throw new CandidateActionError(400, "The new time is in the past.");
   const original = await client.from("candidate_actions").select("meta").eq("organization_id", orgId)
     .contains("meta", { kind: "interview", interviewId: id }).limit(1).maybeSingle();
   if (original.error) throw original.error;

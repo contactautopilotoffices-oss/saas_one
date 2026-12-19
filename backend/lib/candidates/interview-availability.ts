@@ -1,8 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { allRows } from "./paged-rows";
 import { CandidateActionError } from "./records";
-import { loadRecruitmentConfig } from "./requisitions";
-import { indiaDay, indiaWeekday } from "./workdays";
 
 const HOUR = 3_600_000;
 /** The longest booking the scheduler allows (8 h): how far back to look for one that is still running. */
@@ -86,14 +84,13 @@ export function describeClashes(clashes: BusyTime[], names: Map<string, string>,
 export async function suggestInterviewSlots(client: SupabaseClient, orgId: string, panel: string[], candidateId: string | null, from: Date, now = new Date(), length = HOUR) {
   const start = new Date(Math.max(+from, +now));
   const end = new Date(+start + 14 * 86_400_000);
-  const [busy, config] = await Promise.all([interviewBusyTimes(client, orgId, panel, candidateId, start, end), loadRecruitmentConfig(client, orgId)]);
+  const busy = await interviewBusyTimes(client, orgId, panel, candidateId, start, end);
   const slots: string[] = [];
   for (let at = Math.ceil(+start / (HOUR / 2)) * (HOUR / 2); at + length <= +end && slots.length < 8; at += HOUR / 2) {
-    const date = new Date(at);
-    const hour = new Date(at + 5.5 * HOUR).getUTCHours();
-    const minute = new Date(at + 5.5 * HOUR).getUTCMinutes();
-    if (!indiaWeekday(date) || config.outreach.holidays.includes(indiaDay(date)) || hour < 9 || hour > 18 || hour === 18 && minute > 0) continue;
-    if (!busy.some(b => b.start < at + length && b.end > at)) slots.push(new Date(at + 5.5 * HOUR).toISOString().slice(0, 16));
+    const local = new Date(at + 5.5 * HOUR);
+    const minutes = local.getUTCHours() * 60 + local.getUTCMinutes();
+    if (at <= +now || minutes < 9 * 60 || minutes > 18 * 60) continue;
+    if (!busy.some(b => b.start < at + length && b.end > at)) slots.push(local.toISOString().slice(0, 16));
   }
   return slots;
 }

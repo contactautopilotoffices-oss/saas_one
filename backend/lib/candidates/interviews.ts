@@ -145,7 +145,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const now = deps.now?.() ?? new Date();
   const when = istInstant(input.at);
   if (!Number.isFinite(when.getTime())) throw new CandidateActionError(400, "Pick a real date and time.");
-  if (when.getTime() < now.getTime() - 10 * 60_000) throw new CandidateActionError(400, "The interview time is in the past.");
+  if (when <= now) throw new CandidateActionError(400, "The interview time is in the past.");
   if (when.getTime() > now.getTime() + 366 * 86_400_000) throw new CandidateActionError(400, "The interview is more than a year away.");
   const online = input.mode === "online";
   const venue = input.venue || null;

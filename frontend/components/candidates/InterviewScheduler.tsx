@@ -26,6 +26,7 @@ import { StageOptions } from './stage-ui';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, INPUT, LABEL, Spinner, Tag, useUi, WELL } from './ui';
 import { FormGroup, K_FORM_LABEL } from './page-kit';
 import { InterviewWhenPicker } from './InterviewWhenPicker';
+import { indiaToday } from './interview-time';
 
 // The Meeting Assistant's call and recorder, loaded only when opened (they bring the video library with them).
 const VideoCall = dynamic(() => import('@/frontend/components/task-manager/meetings/VideoCall'), { ssr: false });
@@ -42,10 +43,9 @@ const MeetingReview = dynamic(() => import('@/frontend/components/task-manager/m
  * notes after; HR never goes to the Meeting Assistant, where these meetings are not listed.
  */
 
-/** Tomorrow at 11:00, local, as a datetime-local input wants it. */
+/** Tomorrow at 11:00 in India, regardless of the scheduler's time zone. */
 function tomorrowAt11(): string {
-    const d = new Date(Date.now() + 86_400_000);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T11:00`;
+    return indiaToday(new Date(Date.now() + 86_400_000)) + 'T11:00';
 }
 
 /** "Fri, 21 Nov, 11:00 am": the form's India time, shown back. */
