@@ -77,15 +77,23 @@ export interface ReadyCv {
   messageId: string; connectionId: string; sender: string; subject: string; receivedAt: string; fileId: string | null; fileName: string | null;
 }
 /** Profile drafts waiting for HR, newest first, plus the ones added in the last 30 days so HR can see what was done. */
-export async function readyCvs(db: SupabaseClient, orgId: string): Promise<{ items: ReadyCv[] }> {
+export async function readyCvs(db: SupabaseClient, orgId: string, page=1) {
+  if(!Number.isInteger(page)||page<1||page>100000) throw new CandidateActionError(400,'Choose a valid candidate page.');
   const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
   const result = await db.from('recruitment_mail_profiles')
-    .select('id,version,state,fields,candidate_id,file_id,message_id,created_at,reviewed_at,message:recruitment_mail_messages(connection_id,sender,subject,received_at),file:candidate_resume_files(file_name)')
+    .select('id,version,state,fields,candidate_id,file_id,message_id,created_at,reviewed_at,message:recruitment_mail_messages(connection_id,sender,subject,received_at),file:candidate_resume_files(file_name)',{count:'exact'})
     .eq('organization_id', orgId).or(`state.eq.review,and(state.eq.published,reviewed_at.gte."${since}")`)
-    .order('created_at', { ascending: false }).limit(300);
+    .order('state',{ascending:false}).order('created_at', { ascending: false }).order('id').range((page-1)*50,page*50-1);
   emailDb(result.error);
+  const pagePending=(result.data??[]).filter(r=>r.state==='review').length;
+  let pending=(page-1)*50+pagePending;
+  if ((page>1 && !pagePending) || (pagePending===50 && (result.count??0)>page*50)) {
+    const count=await db.from('recruitment_mail_profiles').select('id',{head:true,count:'exact'}).eq('organization_id',orgId).eq('state','review');
+    emailDb(count.error);
+    pending=count.count??0;
+  }
   const one = <T,>(v: T | T[] | null): T | null => Array.isArray(v) ? v[0] ?? null : v;
-  return { items: (result.data ?? []).map(r => {
+  return { pending,total:result.count??0, items: (result.data ?? []).map(r => {
     const m = one(r.message as unknown as { connection_id: string; sender: string; subject: string; received_at: string } | null);
     const f = one(r.file as unknown as { file_name: string } | null);
     return { id: r.id, version: r.version, state: r.state as ReadyCv['state'], fields: (r.fields ?? {}) as Record<string, unknown>, candidateId: r.candidate_id,

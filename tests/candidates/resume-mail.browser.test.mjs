@@ -12,7 +12,7 @@ import tailwind from '@tailwindcss/postcss';
 test('mail preview requires selection before import, retains errors for retry, and works on desktop and phone', { timeout: 120000 }, async () => {
   const bundle = await build({ stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import ResumeMail from './frontend/components/candidates/ResumeMail'; createRoot(document.getElementById('root')).render(<ResumeMail orgId="test-org" onImported={()=>{window.refreshed=true}}/>);`, loader: 'tsx', resolveDir: process.cwd() },
     bundle: true, write: false, format: 'iife', platform: 'browser', tsconfig: resolve('tsconfig.json'), define: { 'process.env.NODE_ENV': '"development"' } });
-  const css = (await postcss([tailwind()]).process(await readFile('app/globals.css', 'utf8'), { from: resolve('app/globals.css') })).css;
+  const css = (await postcss([tailwind()]).process((await readFile('app/globals.css', 'utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../frontend/components/candidates";'), { from: resolve('app/globals.css') })).css;
   const server = createServer((_req, res) => { res.setHeader('content-type', 'text/html'); res.end(`<style>${css}</style><div id="root" style="padding:16px"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`); });
   await new Promise(done => server.listen(0, '127.0.0.1', done));
   const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || ['C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/chromium'].find(existsSync);
@@ -39,7 +39,7 @@ test('mail preview requires selection before import, retains errors for retry, a
             } else if (body.action === 'import') {
               attempts++;
               if (attempts === 1) { item.last_error = 'Could not store this attachment. Retry the import.'; data = { failed: 1 }; }
-              else { item.status = 'imported'; item.file_id = 'stored'; item.last_error = null; data = { imported: 1 }; }
+              else { item.status = 'imported'; item.file_id = 'stored'; item.last_error = null; data = { changed: 1 }; }
             } else if (body.action === 'pause') c.active = false;
             else if (body.action === 'resume') c.active = true;
             else if (body.action === 'disconnect') { c.connected = false; c.active = false; }
@@ -76,7 +76,7 @@ test('mail preview requires selection before import, retains errors for retry, a
       await page.getByRole('link', { name: 'Open stored resume' }).waitFor();
       await page.getByLabel('Mail sync frequency').selectOption('hourly');
       assert.equal(await page.getByRole('button', { name: 'Save mail settings' }).isDisabled(), true);
-      await page.getByLabel('Allow automatic import').check();
+      await page.getByLabel('Check this folder hourly').check();
       await page.getByRole('button', { name: 'Save mail settings' }).click();
       await page.getByRole('button', { name: 'Pause', exact: true }).click();
       await page.getByRole('button', { name: 'Resume', exact: true }).waitFor();

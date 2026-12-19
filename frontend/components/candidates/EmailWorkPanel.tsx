@@ -21,7 +21,6 @@ export default function EmailWorkPanel({orgId,messageId,work,profiles,userId,bus
       <button className={BTN_SECONDARY} disabled={busy} onClick={()=>void action('analyse')}>Analyse email</button>
       <button className={BTN_SECONDARY} disabled={busy} onClick={async()=>{const r=await action('reply-draft') as {body:string}|null;if(r)onReply(r.body);}}>Draft reply with AI</button>
       <button className={BTN_SECONDARY} disabled={busy} onClick={()=>void action('extract-profile')}>Extract candidate profiles</button>
-      <button className={BTN_SECONDARY} disabled={busy} onClick={()=>void action('import-attachments')}>Import attached resumes</button>
     </div>
     {work&&<div className="flex flex-wrap items-center gap-2">
       <label className="text-xs">Status<select aria-label="Email work status" className={FIELD} disabled={busy} value={work.state} onChange={e=>{if(e.target.value==='snoozed')return;void patch({state:e.target.value});}}>{['open','waiting','done','snoozed'].map(s=><option key={s} disabled={s==='snoozed'&&work.state!=='snoozed'}>{s}</option>)}</select></label>

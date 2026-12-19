@@ -6,11 +6,14 @@ import { CandidateActionError } from './records';
 import { connection, grant, type Connection } from './resume-mail';
 import type { RecruitmentEmail } from './email';
 
-export function mailSearch(q: string, from: string, to: string, folder: string, name?: string) {
+export function mailSearch(q: string, from: string, to: string, folder: string, name?: string, subjectOnly=false, sender="", attachments=false) {
   if (q.length > 200 || /[\x00-\x1f]/.test(q)) throw new CandidateActionError(400,'Choose a shorter search.');
+  if (sender.length>200 || /[\x00-\x1f]|::/.test(sender) || q.includes('::') || (from && to && from>to)) throw new CandidateActionError(400,'Check your search filters and date range.');
   const parts: string[] = [];
   const quote = (s:string) => '"' + s.replace(/["\\]/g,' ').trim() + '"';
-  if (q) parts.push('entire:' + quote(q));
+  if (q) parts.push((subjectOnly ? 'subject:' : 'entire:') + quote(q));
+  if (sender) parts.push('sender:'+quote(sender));
+  if (attachments) parts.push('has:attachment');
   for (const [key,date] of [['fromDate',from],['toDate',to]]) {
     if (!date) continue;
     const d = new Date(date);
@@ -20,7 +23,7 @@ export function mailSearch(q: string, from: string, to: string, folder: string, 
   if (folder==='archive') parts.push('in:archive');
   if (parts.length && folder==='starred') parts.push('has:flags');
   if (parts.length && ['spam','trash'].includes(folder)) parts.push('inclspamtrash:true');
-  if (parts.length && name && !['archive','starred'].includes(folder) && (folder!=='inbox'||!q)) parts.push('in:'+quote(name));
+  if (parts.length && name && !['archive','starred'].includes(folder) && (folder!=='inbox'||(!q&&!sender&&!attachments))) parts.push('in:'+quote(name));
   return parts.join('::');
 }
 
@@ -44,7 +47,7 @@ export async function livePage(db:SupabaseClient,c:Connection,p:URLSearchParams)
   const folders=await ZohoMailService.listFoldersWithGrant(g,c.address);
   const target=folders.find(f=>f.folderType.toLowerCase()===folder || f.folderName.toLowerCase()===folder);
   if (!target && !['archive','starred'].includes(folder)) throw new CandidateActionError(409,'Zoho did not return this folder. Check the mailbox connection.');
-  const searchKey=mailSearch(p.get('q')?.trim()||'',p.get('from')||'',p.get('to')||'',folder,target?.folderName);
+  const searchKey=mailSearch(p.get('q')?.trim()||'',p.get('from')||'',p.get('to')||'',folder,target?.folderName,p.get('subject')==='1',p.get('sender')?.trim(),p.get('attachments')==='1');
   const {items,fetched}=await ZohoMailService.listPage({grant:g},{address:c.address,folderId:searchKey?undefined:target?.folderId,
     searchKey,flagged:folder==='starred'&&!searchKey,includeSent:folder==='sent'||folder==='starred',live:true,start:offset+1,limit:size+1});
   const batch=items.slice(0,size).filter(m=>m.folderId && m.messageId);
@@ -56,7 +59,7 @@ export async function livePage(db:SupabaseClient,c:Connection,p:URLSearchParams)
   for(const m of batch){
     const local=byId.get(m.messageId);
     if(local && !local.sender && !local.subject) continue;
-    if(folder==='inbox' && !p.get('q') && ['done','snoozed'].includes(local?.work?.state)) continue;
+    if(folder==='inbox' && !p.get('q') && !p.get('sender') && !p.get('attachments') && !p.get('from') && !p.get('to') && ['done','snoozed'].includes(local?.work?.state)) continue;
     const sent=folder==='sent'||folders.some(f=>f.folderId===m.folderId && (f.folderType.toLowerCase()==='sent'||/^sent( mail)?$/i.test(f.folderName)));
     messages.push({id:['zoho',c.id,m.folderId,m.messageId].join(':'), connection_id:c.id, candidate_id:local?.candidate_id??null,
       message_id:m.messageId,thread_id:m.threadId,folder_id:m.folderId,direction:sent?'outgoing':'incoming',status:sent?'sent':'received',

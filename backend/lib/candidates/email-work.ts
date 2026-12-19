@@ -7,11 +7,8 @@ import { jobCaller, type JsonCaller } from './models';
 import { emailDb, readEmail, row } from './email';
 import { CandidateActionError, getRecord, personColumns, recordColumns, refreshSearchText, validateInput } from './records';
 import { CandidateIdentityReview } from './identity';
-import { connection, grant, importResumeMail, MAIL_ITEMS, mailId } from './resume-mail';
-import { ZohoMailService } from '@/backend/services/zohoMailService';
+import { connection, previewMessage, MAIL_ITEMS, mailId } from './resume-mail';
 import {evidenceProfileFields} from './ingestion-fields';
-import { fileExtension } from './resume-pick';
-import { MAX_RESUME_BYTES, RESUME_TYPES } from './config';
 import type { ExtractedResume } from './resume-extract';
 import type { CandidateInput } from './types';
 import { canManageRecruitmentIntegration } from './access';
@@ -149,7 +146,7 @@ export async function saveResumeProfileDraft(db:SupabaseClient,orgId:string,file
   const file=await db.from('candidate_resume_files').select('*').eq('organization_id',orgId).eq('id',fileId).maybeSingle();emailDb(file.error);
   if(!file.data?.mail_review_required)return;
   const f=file.data,p=extracted??f.extracted as ExtractedResume|null;if(!p)return;
-  const items=await db.from(MAIL_ITEMS).select('*').eq('organization_id',orgId).eq('file_id',fileId);emailDb(items.error);
+  const items=await db.from(MAIL_ITEMS).select('*').eq('organization_id',orgId).eq('file_id',fileId).in('status',['queued','imported']).order('created_at').limit(1);emailDb(items.error);
   for(const item of items.data??[]) {
     const c=await connection(db,orgId,item.connection_id);
     const ingested=await db.rpc('recruitment_ingest_mail',{p_org:orgId,p_connection:c.id,p_items:[{reference:true,message_id:item.message_id,folder_id:item.folder_id,thread_id:null,sender:item.sender,recipient:c.address,subject:item.subject,body:'',received_at:item.received_at}]});emailDb(ingested.error);
@@ -172,24 +169,6 @@ export async function publishMailProfile(db:SupabaseClient,orgId:string,userId:s
   await refreshSearchText(db,orgId,[saved.data.candidateId]);
   return {record:await getRecord(db,orgId,saved.data.applicationId)};
 }
-export async function importMailAttachments(db:SupabaseClient,orgId:string,user:{id:string;email:string|null},id:unknown,manual=false) {
-  const message=await row(db,orgId,id),c=await connection(db,orgId,message.connection_id);
-  if(!message.sender||!message.message_id||!message.folder_id||message.direction!=='incoming')throw new CandidateActionError(400,'Choose an incoming email with attachments.');
-  const attachments=await ZohoMailService.listAttachmentsWithGrant(message.message_id!,grant(c,db),c.address,message.folder_id??undefined);
-  for(const a of attachments) {
-    if(!RESUME_TYPES[fileExtension(a.attachmentName)]||a.attachmentSize>MAX_RESUME_BYTES||a.attachmentName.length>255)continue;
-    const saved=await db.from(MAIL_ITEMS).insert({organization_id:orgId,connection_id:c.id,message_id:message.message_id,attachment_id:a.attachmentId,folder_id:message.folder_id,sender:message.sender,subject:message.subject,received_at:message.received_at,file_name:a.attachmentName,file_size:Math.max(0,a.attachmentSize)});
-    if(saved.error?.code!=='23505')emailDb(saved.error);
-    else if(manual){
-      const moved=await db.from(MAIL_ITEMS).update({folder_id:message.folder_id}).eq('organization_id',orgId).eq('connection_id',c.id)
-        .eq('message_id',message.message_id).eq('attachment_id',a.attachmentId).eq('status','pending');
-      emailDb(moved.error);
-    }
-  }
-  const items=await db.from(MAIL_ITEMS).select('id').eq('organization_id',orgId).eq('connection_id',c.id).eq('message_id',message.message_id).eq('status','pending').limit(10);emailDb(items.error);
-  if(!items.data?.length)return {imported:0};
-  return importResumeMail(db,orgId,c.id,user,{ids:items.data.map(x=>x.id)},undefined,undefined,manual?message.message_id:undefined);
-}
 export async function processMailTasks(db:SupabaseClient,orgId:string,connectionId:string) {
   const c=await connection(db,orgId,connectionId);
   const recovered=await db.from('recruitment_mail_tasks').update({ai_status:'pending'}).eq('organization_id',orgId).eq('connection_id',connectionId).eq('ai_status','working').lt('ai_started_at',new Date(Date.now()-120_000).toISOString());emailDb(recovered.error);
@@ -204,15 +183,15 @@ export async function processMailTasks(db:SupabaseClient,orgId:string,connection
         .eq('connection_id',connectionId).eq('latest_message_id',m.id).in('ai_status',['pending','failed']);
       emailDb(skipped.error);continue;
     }
-    // A clearly identified application can deliver its CV even when the AI service is offline.
-    if(signal==='application' && c.connected_by && m.folder_id){
-      await importMailAttachments(db,orgId,{id:c.connected_by,email:c.connected_email},m.id);
-    }
+    // List attachment metadata even when triage is offline. Never read a document without approval.
+    const preview=()=>c.connected_by && m.message_id && m.folder_id
+      ? previewMessage(db,c,{...m,message_id:m.message_id,folder_id:m.folder_id}) : 0;
+    const found=signal==='application' ? await preview() : 0;
     await analyseMail(db,orgId,task.latest_message_id);
     const {work}=await mailWorkDetails(db,orgId,task.latest_message_id);
     if(work?.ai_category==='application') {
-      await extractMailProfiles(db,orgId,task.latest_message_id);
-      if(signal!=='application'&&c.connected_by)await importMailAttachments(db,orgId,{id:c.connected_by,email:c.connected_email},task.latest_message_id);
+      const files=signal==='application' ? found : await preview();
+      if(!files) await extractMailProfiles(db,orgId,task.latest_message_id);
     }
   }catch{
     mailFailure('automation');
