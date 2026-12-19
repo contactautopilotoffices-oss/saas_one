@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Download, Eye, Mail, RefreshCw, UserPlus, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Eye, Mail, RefreshCw, UserPlus, X } from 'lucide-react';
 import type { ReadyCv } from '@/backend/lib/candidates/mailbox';
 import type { CandidateInput, CandidateRecord } from '@/backend/lib/candidates/types';
 import RecordForm from '../RecordForm';
@@ -27,6 +27,7 @@ export default function ReadyCvs({ orgId, onOpenEmail, onCount }: { orgId: strin
   const [items, setItems] = useState<ReadyCv[] | null>(null);
   const [error, setError] = useState('');
   const [nonce, setNonce] = useState(0);
+  const [page,setPage]=useState(1),[total,setTotal]=useState(0);
   const [filter, setFilter] = useState<Filter>('all');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [outcome, setOutcome] = useState<Record<string, Outcome>>({});
@@ -35,13 +36,18 @@ export default function ReadyCvs({ orgId, onOpenEmail, onCount }: { orgId: strin
   const [review, setReview] = useState<ReadyCv | null>(null);
   useEffect(() => {
     const ctrl = new AbortController();
-    void api<{ items: ReadyCv[] }>(`${ENDPOINT}${qs({ orgId, view: 'ready-cvs' })}`, { signal: ctrl.signal }).then(r => {
+    void api<{ items: ReadyCv[]; total:number; pending:number }>(`${ENDPOINT}${qs({ orgId, view: 'ready-cvs',page })}`, { signal: ctrl.signal }).then(r => {
       if (ctrl.signal.aborted) return;
-      if (r.ok) { setItems(r.data.items); setError(''); onCount(r.data.items.filter(i => i.state === 'review').length); } else setError(r.error);
+      if (r.ok) {
+        if(page>1&&!r.data.items.length) {setPage(page-1);return;}
+        setTotal(r.data.total);setItems(r.data.items);setError('');
+        onCount(r.data.pending);
+      } else setError(r.error);
     });
     return () => ctrl.abort();
-  }, [orgId, nonce, onCount]);
+  }, [orgId, page, nonce, onCount]);
 
+  const turnPage=(n:number)=>{setPage(n);setPicked(new Set());setFilter('all');setItems(null);setNotice('');};
   const status = (i: ReadyCv): Exclude<Filter, 'all'> => i.state === 'published' ? 'added' : outcome[i.id] ? 'check' : 'new';
   const all = items ?? [];
   const shown = all.filter(i => filter === 'all' || status(i) === filter);
@@ -87,11 +93,11 @@ export default function ReadyCvs({ orgId, onOpenEmail, onCount }: { orgId: strin
     added: ['Added', 'bg-surface-elevated text-text-secondary'],
   };
 
-  return <section aria-label="CVs ready to add" className="flex min-h-0 min-w-0 flex-1 flex-col">
+  return <section aria-label="Candidates ready to add" className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="flex flex-wrap items-center gap-3 px-5 pb-3 pt-5">
       <div className="min-w-0 flex-1">
-        <h3 className="text-xl font-extrabold text-text-primary">CVs ready to add</h3>
-        <p className="mt-0.5 text-sm text-text-secondary">CVs that arrived by email in the last 30 days.</p>
+        <h3 className="text-xl font-extrabold text-text-primary">Candidates ready to add</h3>
+        <p className="mt-0.5 text-sm text-text-secondary">Waiting for review first, followed by candidates added in the last 30 days.</p>
       </div>
       <IconButton label="Refresh the list" disabled={busy} onClick={() => setNonce(x => x + 1)}><RefreshCw /></IconButton>
       <button type="button" disabled={!withFiles || busy} onClick={downloadSelected} className="inline-flex h-10 items-center gap-2 rounded-xl px-3.5 text-sm font-bold text-text-primary ring-1 ring-inset ring-border hover:bg-surface-elevated disabled:opacity-45">
@@ -103,6 +109,12 @@ export default function ReadyCvs({ orgId, onOpenEmail, onCount }: { orgId: strin
       </button>
     </div>
     <div role="group" aria-label="Show" className="flex flex-wrap gap-2 px-5 pb-3">
+      {total>50 && <span className="mr-auto flex items-center gap-1 text-sm text-text-secondary">
+        <IconButton label="Previous profiles" disabled={busy||!items||page===1} onClick={()=>turnPage(page-1)}><ChevronLeft/></IconButton>
+        {(page-1)*50+1}–{Math.min(total,page*50)} of {total}
+        <IconButton label="Next profiles" disabled={busy||!items||page*50>=total} onClick={()=>turnPage(page+1)}><ChevronRight/></IconButton>
+        On this page
+      </span>}
       {CHIPS.map(([id, label]) => <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}
         className={`h-8 rounded-full px-3.5 text-sm font-semibold ring-1 ring-inset ${filter === id ? 'bg-text-primary text-surface ring-text-primary' : 'bg-surface text-text-secondary ring-border hover:text-text-primary'}`}>
         {label} <span className="tabular-nums opacity-70">{counts[id]}</span>
@@ -112,10 +124,10 @@ export default function ReadyCvs({ orgId, onOpenEmail, onCount }: { orgId: strin
     {notice && <p role="status" className="px-5 pb-2 text-sm font-semibold text-text-primary">{notice}</p>}
     <div className="min-h-0 flex-1 overflow-auto px-5 pb-5">
       {!items && !error && <p className="flex items-center gap-2 py-8 text-sm text-text-secondary"><Spinner />Loading CVs…</p>}
-      {items && !shown.length && <p className="py-10 text-center text-sm text-text-secondary">{filter === 'all' ? 'No CVs are waiting. New ones appear here after emails are checked.' : 'Nothing in this view.'}</p>}
+      {items && !shown.length && <p className="py-10 text-center text-sm text-text-secondary">{filter === 'all' ? 'No CVs are waiting. Approved CVs appear here after processing.' : 'Nothing in this view.'}</p>}
       {shown.length > 0 && <table className="w-full min-w-[44rem] border-separate border-spacing-0 text-sm">
         <thead><tr className="text-left text-xs font-bold uppercase tracking-[0.05em] text-text-tertiary">
-          <th className="w-10 border-b border-border py-2 pl-2"><input type="checkbox" aria-label="Select all new CVs" checked={allOn} disabled={!pickable.length || busy}
+          <th className="w-10 border-b border-border py-2 pl-2"><input type="checkbox" aria-label="Select all new CVs on this page" checked={allOn} disabled={!pickable.length || busy}
             onChange={() => setPicked(p => { const n = new Set(p); for (const i of pickable) { if (allOn) n.delete(i.id); else n.add(i.id); } return n; })} className="h-4 w-4 accent-[#087f9c]" /></th>
           <th className="border-b border-border py-2">Candidate</th><th className="border-b border-border py-2">Role · experience</th>
           <th className="border-b border-border py-2">CV</th><th className="border-b border-border py-2">Status</th><th className="border-b border-border py-2 pr-2 text-right">Actions</th>

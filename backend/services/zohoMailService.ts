@@ -336,7 +336,7 @@ export class ZohoMailService {
      */
     static async listPage(
         source: MailSource,
-        opts: { start: number; limit?: number; address?: string; folderId?: string; searchKey?: string; flagged?: boolean; includeSent?: boolean; live?: boolean },
+        opts: { start: number; limit?: number; address?: string; folderId?: string; searchKey?: string; flagged?: boolean; includeSent?: boolean; live?: boolean; receivedBefore?: number },
     ): Promise<{ items: ZohoMailListItem[]; fetched: number }> {
         const { token, apiDomain } = await this.tokenFor(source);
         const address = opts.address ?? ('prefix' in source ? mailboxAddress(source.prefix) : undefined);
@@ -353,13 +353,12 @@ export class ZohoMailService {
         }
         if (opts.searchKey) {
             params.set('searchKey', opts.searchKey);
-            params.set('receivedTime', String(Date.now()));
+            params.set('receivedTime', String(opts.receivedBefore ?? Date.now()));
         } else if (opts.live) params.set('includearchive', String(!!opts.flagged));
         if (opts.includeSent) params.set('includesent','true');
         if (opts.flagged) params.set('flaggedMails', 'true');
         const res = await mailRead(apiDomain + '/api/accounts/' + acct + '/messages/' + (opts.searchKey ? 'search' : 'view') + '?' + params, token);
-        // Search can return 19-digit JSON numbers. Preserve IDs before JS rounds them.
-        const data = opts.searchKey ? JSON.parse((await res.text()).replace(/("(?:messageId|folderId|threadId)"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"')) : await res.json().catch(() => null);
+        const data = await mailJson(res);
         if (!res.ok || !Array.isArray(data?.data)) {
             // Past the last email Zoho answers 404 / "no records": the end, not a failure.
             if (res.status === 404 || data?.status?.code === 404) return { items: [], fetched: 0 };
@@ -388,8 +387,8 @@ export class ZohoMailService {
         const {token, apiDomain} = await this.tokenFromGrant(grant);
         const account = await this.accountIdFor(token, apiDomain, address);
         const res = await mailRead(apiDomain + '/api/accounts/' + account + '/folders/' + folder + '/messages/' + id + '/details', token);
-        const payload = await res.json();
-        const msg = res.ok && payload?.data && this.toMessage(payload.data);
+        const payload = await mailJson(res);
+        const msg = res.ok && payload?.data && this.toMessage({ ...payload.data, receivedTime: payload.data.receivedTime ?? payload.data.receivedtime });
         if (!msg || msg.messageId !== id || msg.folderId !== folder) throw new Error('Zoho message unavailable');
         return msg as ZohoMailMessage;
     }
@@ -554,7 +553,7 @@ export class ZohoMailService {
         const { token, apiDomain } = await this.tokenFromGrant(grant);
         const acct = await this.accountIdFor(token, apiDomain, address);
         const res = await mailRead(apiDomain + '/api/accounts/' + acct + '/folders', token);
-        const data = await res.json().catch(() => null);
+        const data = await mailJson(res);
         if (!res.ok || !Array.isArray(data?.data)) throw new Error(`HTTP ${res.status}: ${data?.data?.errorCode || data?.status?.description || 'Failed to list folders'}`);
         return (data.data as Array<{ folderId?: string; folderName?: string; folderType?: string }>).filter(f => f.folderId)
             .map(f => ({ folderId: String(f.folderId), folderName: String(f.folderName ?? ''), folderType: String(f.folderType ?? '') }));
@@ -810,8 +809,9 @@ export class ZohoMailService {
         const res = await fetch(`${apiDomain}/api/accounts/${acct}${folder}/messages/${encodeURIComponent(messageId)}/${folderId ? 'attachmentinfo' : 'attachmentInfo'}`, {
             headers: { 'Authorization': `Zoho-oauthtoken ${token}` },
             signal: folderId ? AbortSignal.timeout(15_000) : undefined,
+            ...(folderId ? { cache:'no-store', redirect:'error' } as const : {}),
         });
-        const data = await res.json().catch(() => null);
+        const data = await mailJson(res);
 
         if (!res.ok || (folderId && Number(data?.status?.code) >= 400)) {
             // A message with no attachments answers 404/"no records" — that is an empty
@@ -874,6 +874,7 @@ export class ZohoMailService {
         const res = await fetch(`${apiDomain}/api/accounts/${acct}${folder}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`, {
             headers: { 'Authorization': `Zoho-oauthtoken ${token}` },
             signal: options ? AbortSignal.timeout(20_000) : undefined,
+            ...(options ? { cache:'no-store' } as const : {}),
         });
         if (!res.ok) {
             const data = await res.text().catch(() => '');
@@ -983,6 +984,13 @@ function parseAddresses(raw: unknown): string[] {
     const decoded = decodeEntities(String(raw));
     const bracketed = decoded.match(/[\w.+-]+@[\w-]+\.[\w.-]+/g);
     return [...new Set((bracketed || []).map(a => a.toLowerCase()))];
+}
+
+// Zoho can send 19-digit identifiers as numbers, including attachment IDs.
+async function mailJson(res:Response) {
+    const text=await res.text();
+    try { return JSON.parse(text.replace(/("(?:messageId|folderId|threadId|attachmentId)"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"')); }
+    catch { return null; }
 }
 
 // Retry transient reads only. Replaying a send after a timeout could deliver it twice.

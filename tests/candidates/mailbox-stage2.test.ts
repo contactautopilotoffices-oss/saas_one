@@ -103,6 +103,8 @@ describe('Recruitment mailbox stage 2', () => {
     assert.equal(options.folderId,undefined);assert.equal(options.searchKey,'entire:"NVite"');
     assert.equal((await db.query("select id from recruitment_mail_messages where message_id='222'")).rows.length,0);
     await assert.rejects(livePage(client,c,new URLSearchParams('live=invalid')),/valid folder/);
+    await livePage(client,c,new URLSearchParams('live=inbox&q=NVite+-+Naukri.com&subject=1&sender=naukri.com&attachments=1'));
+    assert.equal(options.searchKey,'subject:"NVite - Naukri.com"::sender:"naukri.com"::has:attachment');
     assert.throws(()=>mailSearch('','2026-02-31','','inbox'),/valid date/);
     assert.equal(mailSignal('Your OTP','', 'test@example.test'),'skip');
     assert.equal(mailSignal('NVite','', 'test@example.test'),'application');
@@ -203,13 +205,21 @@ describe('Recruitment mailbox stage 2', () => {
     assert.equal(Number(report.mail_tables),7);
     assert.equal(Number(report.columns_pending_cleanup),0);
     assert.equal(report.live_mail_ready,true);
+    assert.equal(report.cv_review_ready,false);
+    const cvSql=readFileSync('supabase/migrations/20261218000006_cv_review.sql','utf8');
+    await db.exec(cvSql);
     const bridge=readFileSync('scripts/recruitment/temporary_mail_compatibility.sql','utf8');
     await db.exec(bridge);
     await db.exec(bridge);
     await db.query('select body_loaded,folder_kind,has_attachments,zoho_read,zoho_flagged from recruitment_mail_inbox limit 1');
     await db.query('select mailbox from candidate_resume_mail_items limit 1');
+    await db.exec(cvSql);
     await db.exec(readFileSync('scripts/recruitment/20261218000005_live_mail_cleanup.sql','utf8'));
     assert.deepEqual((await db.query('select id from recruitment_mail_messages order by id')).rows,before);
+    const verified=(await db.query(readFileSync('scripts/recruitment/verify_live_mail.sql','utf8'))).rows[0] as Record<string,unknown>;
+    assert.equal(verified.cv_review_ready,true);
+    assert.equal(Number(verified.mail_tables),8);
+    assert.equal(Number(verified.mail_columns),150);
     const base={folder_id:'123',sender:'someone@example.test',recipient:'hr@example.test',received_at:'2026-12-17T00:00:00Z',subject:'News',body:'Never store this'};
     await ingest([{...base,message_id:'skip',signal:'skip'},{...base,message_id:'ref',reference:true},{...base,message_id:'hire',signal:'review'}]);
     assert.deepEqual((await db.query("select message_id,body,task_id is not null as tracked from recruitment_mail_inbox where message_id in ('skip','ref','hire') order by message_id")).rows,

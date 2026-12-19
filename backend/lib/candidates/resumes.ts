@@ -425,7 +425,7 @@ export async function prepareResumeUploads(
   orgId: string,
   user: { id: string; email: string | null },
   input: unknown,
-  { keepAsResume = false } = {},
+  { keepAsResume = false, mailImport = false } = {},
 ): Promise<{ files: PreparedUpload[] }> {
   const parsed = PrepareInput.safeParse(input);
   if (!parsed.success) {
@@ -526,6 +526,7 @@ export async function prepareResumeUploads(
         uploaded_by_email: user.email,
         updated_at: now,
         ...(keepAsResume ? { keep_as_resume: true } : {}),
+        ...(mailImport ? { mail_review_required: true } : {}),
         // An older caller retrying an unfinished upload must not erase an already chosen source.
         ...(!row || f.source !== undefined || parsed.data.source
           ? { source_kind: source.kind, source_name: source.kind ? source.name || null : null } : {}),
@@ -562,6 +563,10 @@ export async function prepareResumeUploads(
 
   await Promise.all(
     slots.map(async (slot) => {
+      if (mailImport) {
+        out.push({ index: slot.index, outcome: "upload", id: slot.id, contentType: slot.contentType });
+        return;
+      }
       const { data, error: linkErr } = await storage.createSignedUploadUrl(slot.path, { upsert: true });
       if (linkErr || !data) {
         console.error("[candidates] resume upload link failed", linkErr?.message);

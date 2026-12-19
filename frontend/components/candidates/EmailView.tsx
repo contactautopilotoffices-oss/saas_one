@@ -22,7 +22,8 @@ import { api, qs } from './api';
 import { BTN_PRIMARY, Dialog, EmptyState, Spinner, Toggle } from './ui';
 import { formatDate, formatDateShort } from './format';
 import MailComposer, { type ComposeStart } from './mailbox/MailComposer';
-import ReadyCvs from './mailbox/ReadyCvs';
+import CvReview from './mailbox/CvReview';
+import { isResumeType, MAX_RESUME_BYTES } from '@/backend/lib/candidates/resume-pick';
 import { IconButton, Menu, Tip } from './mailbox/parts';
 
 /*
@@ -89,7 +90,6 @@ function listTime(iso: string): string {
 const fullTime = (iso: string) => `${formatDate(iso)}, ${timeOf(iso)}`;
 const size = (b: number) => b >= 1_048_576 ? `${(b / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
 const ext = (name: string) => (name.split('.').pop() ?? '').toUpperCase().slice(0, 4);
-const CV_EXT = new Set(['PDF', 'DOC', 'DOCX', 'RTF', 'ODT', 'TXT']);
 const EXT_TONE: Record<string, string> = {
   PDF: 'bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-200', DOC: 'bg-blue-100 text-blue-800 dark:bg-blue-500/15 dark:text-blue-200',
   DOCX: 'bg-blue-100 text-blue-800 dark:bg-blue-500/15 dark:text-blue-200', XLS: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-500/15 dark:text-indigo-200',
@@ -117,6 +117,9 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
   const [userId, setUserId] = useState('');
   const [folder, setFolder] = useState<Folder>('inbox');
   const [search, setSearch] = useState(''), [query, setQuery] = useState('');
+  const [scan,setScan]=useState('');
+  const [subject,setSubject]=useState(false),[attachments,setAttachments]=useState(false);
+  const [senderInput,setSenderInput]=useState(''),[sender,setSender]=useState('');
   const [page, setPage] = useState(1);
   const [nonce, setNonce] = useState(0);
   const [loaded, setLoaded] = useState<{ key: string; messages: RecruitmentEmail[]; total: number; more?: boolean } | null>(null);
@@ -149,7 +152,9 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
   const live=folder==='starred'&&!box?.can_manage?'':['inbox','sent','archive','trash','spam','starred'].includes(folder) ? folder : '';
   const cache=useRef(new Map<string,{time:number;data:{messages:RecruitmentEmail[];total:number;more?:boolean}}>());
   useEffect(()=>{cache.current.clear();},[nonce,orgId,boxId]);
-  const key = JSON.stringify([orgId, boxId, folder, page, query, from, to]);
+  const key = JSON.stringify([orgId, boxId, folder, page, query, from, to, subject, sender, attachments]);
+  const filtered = !!(query||from||to||sender||attachments);
+  const canFindAll = folder==='inbox' && filtered && search.trim()===query && senderInput.trim()===sender;
   const messages = loaded?.key === key ? loaded.messages : [];
   const total = loaded?.key === key ? loaded.total : 0;
 
@@ -174,7 +179,7 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
     if(hit && Date.now()-hit.time<30000){setLoaded({key,...hit.data});return;}
     setError('');
     const ctrl = new AbortController();
-    void api<{ messages: RecruitmentEmail[]; total: number; more?: boolean }>(`${ENDPOINT}${qs({ orgId, view: 'messages', live, connectionId: boxId, page, pageSize: 50, q: query, from, to, ...def.query })}`, { signal: ctrl.signal }).then(res => {
+    void api<{ messages: RecruitmentEmail[]; total: number; more?: boolean }>(`${ENDPOINT}${qs({ orgId, view: 'messages', live, connectionId: boxId, page, pageSize: 50, q: query, from, to, subject, sender, attachments, ...def.query })}`, { signal: ctrl.signal }).then(res => {
       if (ctrl.signal.aborted) return;
       if (!res.ok) setError(res.error);
       else if (page > 1 && !res.data.messages.length && !res.data.more) setPage(Math.max(1, Math.ceil(res.data.total / 50)));
@@ -185,10 +190,10 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
       }
     });
     return () => ctrl.abort();
-  }, [orgId, boxId, def, live, page, query, key, from, to, nonce]);
+  }, [orgId, boxId, def, live, page, query, key, from, to, subject, sender, attachments, nonce]);
   useEffect(() => { setSelection([]); list.current?.scrollTo(0, 0); }, [key]);
   useEffect(() => () => reading.current?.abort(), []);
-  useEffect(() => { const t = setTimeout(() => { setQuery(search.trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [search]);
+  useEffect(() => { const t = setTimeout(() => { setQuery(search.trim()); setSender(senderInput.trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [search,senderInput]);
   useEffect(() => {
     const refresh = () => {if(!document.hidden)setNonce(n => n + 1);}, timer = setInterval(refresh, 60_000);
     window.addEventListener('focus', refresh);
@@ -290,11 +295,6 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
     if (result?.url) { tab.location.href = result.url; say('Finish signing in to Zoho in the new tab, then come back here.'); }
     else { tab.close(); if (result) say('This mailbox is already connected.'); }
   };
-  const readCv = async () => {
-    if (!opened) return;
-    const r = await call<{ imported?: number }>('import-attachments', { id: opened.id });
-    if (r) say(r.imported ? 'Reading the CV. It will appear in CVs ready to add.' : 'No new CVs imported. Check duplicates and pending imports.');
-  };
   const reopenDraft = async (m: RecruitmentEmail) => {
     let replyTo: RecruitmentEmail | undefined;
     if (m.reply_to_id) {
@@ -312,23 +312,15 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
     body: `\n\n---------- Forwarded message ----------\nFrom: ${m.sender}\nDate: ${fullTime(m.received_at)}\nSubject: ${m.subject}\n\n${m.body}`.slice(0, 20_000) });
   const closeReader = () => { reading.current?.abort(); setDetail(null); setAssistant(false); };
   const goFolder = (f: Folder) => {
-    setFolder(f); setPage(1); closeReader(); setAccountMenu(false);
+    setScan('');setFolder(f); setPage(1); closeReader(); setAccountMenu(false);
     if (foldersRef.current && window.getComputedStyle(foldersRef.current).position === 'absolute') setFoldersToggled(false);
   };
   const selectable=messages.filter(m=>m.work||m.message_id);
   const picked=selectable.filter(m=>selection.includes(m.id));
   const selected=[...new Map(picked.flatMap(m=>m.work?[[m.work.id,m.work] as const]:[])).values()];
-  const bulkImport=async()=>{
-    const ids=picked.filter(m=>m.direction==='incoming').map(m=>m.id);
-    setBusy(true);setError('');
-    let imported=0,failed=0,duplicates=0;
-    for(let i=0;i<ids.length;i+=5){
-      const r=await api<{imported:number;failed:number;duplicates:number}>(ENDPOINT,{json:{orgId,action:'import-batch',ids:ids.slice(i,i+5)}});
-      if(!r.ok){setError(r.error);break;}
-      imported+=r.data.imported;failed+=r.data.failed;duplicates+=r.data.duplicates;
-    }
-    setBusy(false);setSelection([]);setNonce(n=>n+1);
-    say(imported+' CVs imported · '+duplicates+' duplicates · '+failed+' emails failed');
+  const find=async(ids?:string[])=>{
+    const r=await call<{id:string}>('find-cvs',ids?{ids}:{search:{q:query,from,to,subject,sender,attachments}});
+    if (r) {setSelection([]);goFolder('cvs');setScan(r.id);}
   };
   const flag=async(items:RecruitmentEmail[],starred:boolean)=>{
     if(!box?.can_manage){await changeTasks(items.flatMap(m=>m.work?[m.work]:[]),{starred});return;}
@@ -365,7 +357,7 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
   const work = detail?.work ?? null;
   const reviewProfiles = (detail?.profiles ?? []).filter(p => p.state === 'review');
   const fileList = files && files.id === openedId ? files.list : null;
-  const cvFiles = (fileList ?? []).filter(f => CV_EXT.has(ext(f.name)));
+  const cvFiles = (fileList ?? []).filter(f => isResumeType(f.name) && f.size<=MAX_RESUME_BYTES);
   const canSend = sendBoxes.length > 0;
   const index = messages.findIndex(m => m.id === openedId || (!!m.message_id && m.message_id===opened?.message_id));
   const allSelected = picked.length > 0 && picked.length === selectable.length;
@@ -430,7 +422,7 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
             Reconnect to archive, delete and see Zoho folders →</button>}
           <div>
             <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-[0.06em] text-text-tertiary">For recruitment</p>
-            <ul className="space-y-0.5">{VIEWS.map(f => navItem(f))}{navItem({ id: 'cvs', label: 'CVs ready to add', icon: UserPlus }, cvCount)}</ul>
+            <ul className="space-y-0.5">{VIEWS.map(f => navItem(f))}{navItem({ id: 'cvs', label: 'CV Review', icon: UserPlus }, cvCount)}</ul>
           </div>
           {box && <div className="mail-sync" title={box.email_last_error || undefined}>
             <CircleCheck size={16} className={box.connected && box.active && !box.email_last_error ? 'text-emerald-600' : 'text-amber-600'} />
@@ -443,9 +435,9 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
             <IconButton label="Toggle mail folders" tipBelow onClick={() => setFoldersToggled(v => !v)}><MenuIcon /></IconButton>
             <div className="mail-search">
               <Search size={18} aria-hidden />
-              <input type="search" aria-label="Search email" placeholder="Search mail" value={search} maxLength={200} onChange={e => searchMail(e.target.value)} />
+              <input type="search" aria-label="Search email" placeholder={subject&&live?'Search subject':'Search mail'} value={search} maxLength={200} onChange={e => searchMail(e.target.value)} />
               {search && <IconButton label="Clear search" tipBelow onClick={() => searchMail('')}><X /></IconButton>}
-              <IconButton label="Filter by date" tipBelow expanded={filters} pressed={filters || !!from || !!to} onClick={() => { setFilters(v => !v); closeReader(); if (folder === 'cvs') goFolder('inbox'); }}><SlidersHorizontal /></IconButton>
+              <IconButton label="Search filters" tipBelow expanded={filters} pressed={filters || !!from || !!to || subject || attachments || !!sender} onClick={() => { setFilters(v => !v); closeReader(); if (folder === 'cvs') goFolder('inbox'); }}><SlidersHorizontal /></IconButton>
             </div>
             <div className="mail-head-actions">
               <button type="button" className="mail-upload" onClick={onSettings} title="Open resume uploads"><Upload size={17} />Upload resumes</button>
@@ -453,23 +445,29 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
               <IconButton label="Compose" tipBelow className="mail-mini-compose" disabled={!canSend} onClick={composeNew}><PenSquare /></IconButton>
             </div>
           </div>
-          {(filters || from || to) && folder !== 'cvs' && <div className="mail-dates">
+          {(filters || from || to || (live && (subject || senderInput || attachments))) && folder !== 'cvs' && <div className="mail-dates">
+            {live && <>
+              <label>Search in <select aria-label="Search in" className="rounded-lg border border-border bg-surface p-1.5" value={subject?'subject':'all'} onChange={e=>{setSubject(e.target.value==='subject');setPage(1);}}>
+                <option value="all">Entire email</option><option value="subject">Subject</option>
+              </select></label>
+              <label>Sender <input type="search" value={senderInput} maxLength={200} placeholder="Email or domain" onChange={e=>setSenderInput(e.target.value)}/></label>
+              <label className="flex items-center gap-1"><input type="checkbox" style={{width:16}} checked={attachments} onChange={e=>{setAttachments(e.target.checked);setPage(1);}}/>Has attachments</label>
+            </>}
             <label>From <input type="date" value={from} max={to || undefined} onChange={e => {setPage(1);setFrom(e.target.value);closeReader();}} /></label>
             <label>To <input type="date" value={to} min={from || undefined} onChange={e => {setPage(1);setTo(e.target.value);closeReader();}} /></label>
-            <button type="button" onClick={() => { setPage(1);setFrom('');setTo('');setFilters(false); }}>Clear filters</button>
+            <button type="button" onClick={() => { setPage(1);setFrom('');setTo('');setSender('');setSenderInput('');setSubject(false);setAttachments(false);setFilters(false); }}>Clear filters</button>
           </div>}
           {folder === 'cvs' ? <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div className="flex items-center gap-1 border-b border-border px-3 py-2"><IconButton label="Back to Inbox" onClick={() => goFolder('inbox')}><ArrowLeft /></IconButton>CVs ready to add</div>
-            <ReadyCvs orgId={orgId} onCount={setCvCount} onOpenEmail={id => { goFolder('inbox'); void openMessage(id); }} />
+            <CvReview key={orgId+boxId+scan} connectionId={boxId} initialScan={scan} onBack={()=>goFolder('inbox')} orgId={orgId} onCount={setCvCount} onOpenEmail={id => { goFolder('inbox'); void openMessage(id); }} />
           </div> : <div className="mail-panes">
           <div className="mail-list">
-            <div className="mail-tools" role="toolbar" aria-label="Mailbox actions">
+            <div className="mail-tools flex-wrap" role="toolbar" aria-label="Mailbox actions">
               {selectable.length > 0 && <input type="checkbox" aria-label="Select all conversations on this page" checked={allSelected}
                 ref={el => { if (el) el.indeterminate = !!picked.length && !allSelected; }}
                 onChange={() => setSelection(allSelected ? [] : selectable.map(m=>m.id))} />}
               {picked.length ? <>
                 <b>{picked.length} selected</b>
-                {picked.some(m=>m.direction==='incoming')&&<button type="button" className="font-bold text-primary" disabled={busy} onClick={()=>void bulkImport()}>Import CVs</button>}
+                {picked.some(m=>m.direction==='incoming')&&<button type="button" className="font-bold text-primary" disabled={busy} onClick={()=>void find(picked.filter(m=>m.direction==='incoming').map(m=>m.id))}>Find CVs</button>}
                 <IconButton label={allStarred ? 'Unstar selected' : 'Star selected'} tipBelow disabled={busy} onClick={() => void flag(picked,!allStarred)}><Star /></IconButton>
                 <IconButton label={folder === 'done' ? 'Return selected to inbox' : 'Mark selected done'} tipBelow disabled={busy||picked.some(m=>!m.work)} onClick={() => void changeTasks(selected,{state:folder === 'done' ? 'open' : 'done'})}><CheckCheck /></IconButton>
                 <IconButton label="Clear selection" tipBelow onClick={() => setSelection([])}><X /></IconButton>
@@ -484,6 +482,10 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
                 <IconButton className="mail-split" label="Split reading pane" tipBelow pressed={split} onClick={() => setSplit(v => !v)}><PanelRight /></IconButton>
               </>}
             </div>
+            {canFindAll && total>0 && !opened && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-primary/5 px-4 py-2 text-sm">
+              <span className="text-text-secondary">Review documents from all matching incoming emails, across pages.</span>
+              <button type="button" disabled={busy} className="font-bold text-primary" onClick={()=>void find()}>Find CVs in all results</button>
+            </div>}
             {['inbox','needs','waiting'].includes(folder) && <div className="mail-tabs">
               {[FOLDERS[0], VIEWS[0], WAITING].map(({id,label,icon:Icon}) => <button key={id} type="button" aria-pressed={folder===id} onClick={() => goFolder(id)}><Icon className="h-4 w-4"/>{id==='inbox'?'All':label}</button>)}
             </div>}
@@ -583,10 +585,10 @@ export default function EmailView({ orgId, onSettings }: { orgId: string; onSett
                     <button type="button" className={`h-9 rounded-lg bg-primary px-3.5 text-sm font-extrabold text-white hover:bg-primary-dark ${FOCUS}`} onClick={() => setReview(reviewProfiles[0])}>Review and add</button>
                     <IconButton label="Not a candidate" disabled={busy} onClick={async () => { const r = await call('dismiss-profile', { id: reviewProfiles[0].id }); if (r) { say('Will not be suggested again'); void load(opened.id); setNonce(n => n + 1); } }}><X /></IconButton>
                   </div>}
-                  {openedIncoming && !opened.candidate_id && !reviewProfiles.length && cvFiles.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-surface-elevated px-3.5 py-2.5 ring-1 ring-inset ring-border">
+                  {openedIncoming && cvFiles.length > 0 && <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-surface-elevated px-3.5 py-2.5 ring-1 ring-inset ring-border">
                     <FileText className="h-[18px] w-[18px] text-text-secondary" aria-hidden />
-                    <p className="min-w-0 flex-1 text-sm font-semibold text-text-primary">This email has a CV attached.</p>
-                    <button type="button" disabled={busy} className={`h-9 rounded-lg px-3.5 text-sm font-extrabold text-primary-dark ring-1 ring-inset ring-primary/40 hover:bg-primary/10 dark:text-primary ${FOCUS}`} onClick={() => void readCv()}>Read CV and add</button>
+                    <p className="min-w-0 flex-1 text-sm font-semibold text-text-primary">Review attached documents before importing CVs.</p>
+                    <button type="button" disabled={busy} className={`h-9 rounded-lg px-3.5 text-sm font-extrabold text-primary-dark ring-1 ring-inset ring-primary/40 hover:bg-primary/10 dark:text-primary ${FOCUS}`} onClick={() => void find([opened.id])}>Find CVs</button>
                   </div>}
                 </div>
 

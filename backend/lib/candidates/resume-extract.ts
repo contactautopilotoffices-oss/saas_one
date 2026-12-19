@@ -533,16 +533,17 @@ async function extractOne(client: SupabaseClient, orgId: string, row: FileRow, c
     }
     const applied = (row.duplicate_state === "pending" || row.mail_review_required) ? { created: false, filled: [] }
       : await applyExtraction(client, orgId, row, reply.data, { overwrite: !reviewedCandidateId && link.data?.refresh_profile === true, reviewedCandidateId });
+    // Keep the extraction retryable until the email draft is saved.
+    if(row.mail_review_required) {
+      const {saveResumeProfileDraft}=await import('./email-work');
+      await saveResumeProfileDraft(client,orgId,row.id,reply.data,reply.model);
+    }
     const saved = await update({
       extract_status: "done", extract_error: null, extracted: reply.data, extract_model: reply.model, extracted_at: at(),
       extraction_confirmed_at: (row.duplicate_state === "pending" || row.mail_review_required) ? null : at(),
       tokens_in: reply.usage?.input ?? null, tokens_out: reply.usage?.output ?? null,
     });
     if (saved.error) throw saved.error;
-    if(row.mail_review_required) {
-      const {saveResumeProfileDraft}=await import('./email-work');
-      await saveResumeProfileDraft(client,orgId,row.id,reply.data,reply.model);
-    }
     result.done += 1;
     if (applied.created) result.created += 1;
     console.info(`[candidates] resume details: ${row.file_name} -> ${applied.created ? "new candidate" : "filled"} ${applied.filled.join(", ") || "nothing new"} (${reply.model}, ${reply.usage?.input ?? "?"} in / ${reply.usage?.output ?? "?"} out)`);

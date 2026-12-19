@@ -1,5 +1,6 @@
-import { NextResponse } from 'next/server';
-import { disconnectResumeMail, importResumeMail, listResumeMail, listResumeMailItems, pauseResumeMail, previewResumeMail, resumeMailFolders, saveResumeMailSettings } from '@/backend/lib/candidates/resume-mail';
+import { decideCvs, runCvWorker } from '@/backend/lib/candidates/cv-review';
+import { after, NextResponse } from 'next/server';
+import { disconnectResumeMail, listResumeMail, listResumeMailItems, pauseResumeMail, previewResumeMail, resumeMailFolders, saveResumeMailSettings } from '@/backend/lib/candidates/resume-mail';
 import { connectRecruitmentMailbox } from '@/backend/lib/candidates/resume-mail-oauth';
 import { errorResponse, rateLimited, readJson, requireCandidateAccess } from '../_lib/auth';
 
@@ -33,7 +34,11 @@ export async function POST(request: Request) {
       case 'connect': result = await connectRecruitmentMailbox(admin, orgId, user.id, request.url, false, body.reconnect === true); break;
       case 'settings': result = await saveResumeMailSettings(admin, orgId, body.id, body); break;
       case 'preview': result = await previewResumeMail(admin, orgId, body.id); break;
-      case 'import': result = await importResumeMail(admin, orgId, body.id, { id: user.id, email: user.email ?? null }, body); break;
+      case 'import':
+        result=await decideCvs(admin,orgId,user.id,{connectionId:body.id,ids:body.ids,sourcedRole:body.sourcedRole,
+          status:'pending',decision:body.skip===true?'reject':'import'});
+        if(body.skip!==true) after(async()=>{await runCvWorker(admin,orgId);});
+        break;
       case 'pause': result = await pauseResumeMail(admin, orgId, body.id, true); break;
       case 'resume': result = await pauseResumeMail(admin, orgId, body.id, false); break;
       case 'disconnect': result = await disconnectResumeMail(admin, orgId, body.id); break;

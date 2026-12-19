@@ -75,12 +75,12 @@ export function MailPanel({ orgId, onImported }: { orgId: string; onImported: ()
 
   const act = async (action: string, extra = {}) => {
     setBusy(true); setError(''); setMessage('');
-    const res = await api<{ complete?: boolean; imported?: number; duplicates?: number; skipped?: number; failed?: number }>(ENDPOINT, { json: { orgId, id, action, ...extra } });
+    const res = await api<{ complete?: boolean; changed?: number }>(ENDPOINT, { json: { orgId, id, action, ...extra } });
     setBusy(false);
     if (!res.ok) { setError(res.error); return; }
     if (action === 'preview') setMessage(res.data.complete ? 'Preview finished. Tick the attachments you want and click Import selected.' : 'There are more emails to check. Click Continue preview. You can import the files already shown.');
     else if (action === 'import') {
-      setMessage(`${res.data.imported ?? 0} imported, ${res.data.duplicates ?? 0} already stored, ${res.data.skipped ?? 0} skipped, ${res.data.failed ?? 0} failed. Failed files stay here for retry.`);
+      setMessage((res.data.changed ?? 0) + ' attachments ' + ('skip' in extra && extra.skip ? 'skipped.' : 'queued. Track progress in Email → CV Review.'));
       onImported();
     } else setMessage(action === 'disconnect' ? 'Disconnected. Imported resumes and email details are kept.' : 'Saved.');
     if (action === 'settings') setImportRole(role);
@@ -123,11 +123,11 @@ export function MailPanel({ orgId, onImported }: { orgId: string; onImported: ()
         <label className="min-w-0"><span className={LABEL}>Emails from this date (UTC)</span><input aria-label="Emails from date" type="date" className={`${FIELD} mt-1 w-full`} value={sinceDate} onChange={e => { setSinceDate(e.target.value); setFrequency('manual'); }} /></label>
         <label className="min-w-0"><span className={LABEL}>Default designation</span><input aria-label="Mail default designation" maxLength={200} className={`${FIELD} mt-1 w-full`} value={role} onChange={e => setRole(e.target.value)} placeholder="e.g. Facility Manager" /></label>
         <label className="min-w-0"><span className={LABEL}>Sync frequency</span><select aria-label="Mail sync frequency" className={`${FIELD} mt-1 w-full`} value={frequency} onChange={e => { setFrequency(e.target.value as 'manual' | 'hourly'); setConfirmAuto(false); }}>
-          <option value="manual">Only when I press Sync now</option><option value="hourly" disabled={!c.scan_complete}>Every hour — automatic import</option>
+          <option value="manual">Only when I press Sync now</option><option value="hourly" disabled={!c.scan_complete}>Every hour — preview only</option>
         </select></label>
       </div>
-      {frequency === 'hourly' && <p className="text-sm text-text-secondary">Hourly sync imports all pending and new supported attachments from this folder, using the default designation. Skip unwanted files before enabling it. Larger queues continue on later runs.</p>}
-      {frequency === 'hourly' && c.sync_every !== 'hourly' && <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmAuto} onChange={e => setConfirmAuto(e.target.checked)} />Allow automatic import of all pending and future attachments in this folder.</label>}
+      {frequency === 'hourly' && <p className="text-sm text-text-secondary">Hourly sync lists eligible files for CV Review. Only attachments you select and approve will be imported.</p>}
+      {frequency === 'hourly' && c.sync_every !== 'hourly' && <label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmAuto} onChange={e => setConfirmAuto(e.target.checked)} />Check this folder hourly for attachments to review.</label>}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={BTN_SECONDARY} disabled={!folderId || !sinceDate || (frequency === 'hourly' && c.sync_every !== 'hourly' && !confirmAuto)} onClick={() => void act('settings', { folderId, sinceDate, sourcedRole: role, syncEvery: frequency, active: c.active })}>Save mail settings</button>
         <button type="button" className={BTN_GHOST} onClick={() => void act(c.active ? 'pause' : 'resume')}>{c.active ? 'Pause' : 'Resume'}</button>
@@ -140,7 +140,7 @@ export function MailPanel({ orgId, onImported }: { orgId: string; onImported: ()
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={busy || !usable} className={BTN_PRIMARY} onClick={() => void act('preview')}>{busy ? <Spinner /> : null}{c.scan_start > 1 ? 'Continue preview' : 'Sync now — preview'}</button>
         <select aria-label="Mail attachment history" className={`${FIELD} max-w-full`} disabled={busy} value={status} onChange={e => { setSelected([]); setStatus(e.target.value); setPage(1); }}>
-          <option value="pending">Waiting for import</option><option value="imported">Imported</option><option value="duplicate">Already stored</option><option value="skipped">Skipped</option>
+          <option value="pending">Waiting for review</option><option value="queued">Importing</option><option value="failed">Failed</option><option value="imported">Imported</option><option value="duplicate">Already stored</option><option value="skipped">Skipped</option>
         </select>
       </div>
       {dirty && <p className="text-sm text-text-secondary">Save the settings before previewing or importing.</p>}

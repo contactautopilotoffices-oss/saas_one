@@ -1,6 +1,7 @@
+import { cvPreview, cvReview, decideCvs, findCvs, retryScan, runCvWorker } from '@/backend/lib/candidates/cv-review';
 import { livePage, resolveMail, mailFailure } from '@/backend/lib/candidates/live-mail';
 import { after, NextResponse } from 'next/server';
-import { analyseMail, extractMailProfiles, importMailAttachments, mailWorkDetails, processMailTasks, publishMailProfile, replyDraft, writeEmail, updateMailWork } from '@/backend/lib/candidates/email-work';
+import { analyseMail, extractMailProfiles, mailWorkDetails, processMailTasks, publishMailProfile, replyDraft, writeEmail, updateMailWork } from '@/backend/lib/candidates/email-work';
 import { connection, MAIL_CONNECTIONS, mailId } from '@/backend/lib/candidates/resume-mail';
 import { draftDetails, emailConnections, emailToRequisition, listEmails, readEmail, resolveEmailSend, saveEmailDraft, scheduleEmail, sendEmail, syncEmails, unscheduleEmail } from '@/backend/lib/candidates/email';
 import { connectRecruitmentMailbox } from '@/backend/lib/candidates/resume-mail-oauth';
@@ -31,8 +32,9 @@ export async function GET(request: Request) {
       const [detail,work]=await Promise.all([readEmail(auth.admin,auth.orgId,id,undefined,true),mailWorkDetails(auth.admin,auth.orgId,id)]);
       return NextResponse.json({...detail,...work},{headers:{'Cache-Control':'no-store'}});
     }
-    if (p.get('view') === 'attachment') {
-      const file = await emailAttachmentFile(auth.admin, auth.orgId, p.get('id'), p.get('attachmentId'));
+    if (p.get('view')==='cv-review') return NextResponse.json(await cvReview(auth.admin,auth.orgId,p),{headers:{'Cache-Control':'no-store'}});
+    if (p.get('view') === 'attachment' || p.get('view')==='cv-preview') {
+      const file = p.get('view')==='cv-preview' ? await cvPreview(auth.admin,auth.orgId,p.get('id')) : await emailAttachmentFile(auth.admin, auth.orgId, p.get('id'), p.get('attachmentId'));
       const plain = file.name.replace(/[^\x20-\x7e]|["\\]/g, '_');
       const preview=p.get('preview')==='1' && file.bytes.subarray(0,5).toString()==='%PDF-';
       if(preview) return new NextResponse(new Uint8Array(file.bytes),{headers:{'Content-Type':'application/pdf','Content-Disposition':'inline','X-Content-Type-Options':'nosniff','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; frame-ancestors 'self'"}});
@@ -41,7 +43,7 @@ export async function GET(request: Request) {
     }
     const result = p.get('view') === 'attachments' ? await emailAttachments(auth.admin, auth.orgId, p.get('id'))
       : p.get('view') === 'people' ? await mailPeople(auth.admin, auth.orgId, p.get('q'))
-      : p.get('view') === 'ready-cvs' ? await readyCvs(auth.admin, auth.orgId)
+      : p.get('view') === 'ready-cvs' ? await readyCvs(auth.admin, auth.orgId, Number(p.get('page')||1))
       : p.get('view') === 'draft' ? await draftDetails(auth.admin, auth.orgId, auth.user.id, p.get('id'))
       : p.get('view') === 'draft-files' ? await draftFileList(auth.admin, auth.orgId, auth.user.id, p.get('id'))
       : p.get('view') === 'messages' ? await listEmails(auth.admin, auth.orgId, p.get('connectionId'), { page: p.get('page'), pageSize:p.get('pageSize'),candidateId: p.get('candidateId'), direction: p.get('direction'),status:p.get('status'),folder:p.get('folder'),q:p.get('q'),from:p.get('from'),to:p.get('to'),state:p.get('state'),scope:p.get('scope'),userId:auth.user.id })
@@ -54,7 +56,9 @@ export async function POST(request: Request) {
   if (body instanceof NextResponse) return body;
   const auth = await requireCandidateAccess(body.orgId);
   if (auth.error) return auth.error;
-  const limited = rateLimited('email-write', auth.user.id, { maxRequests: 20, windowMs: 60_000 });
+  const limited = body.action==='publish-profile'
+    ? rateLimited('email-publish-profile',auth.user.id,{maxRequests:60,windowMs:60_000})
+    : rateLimited('email-write', auth.user.id, { maxRequests: 20, windowMs: 60_000 });
   if (limited) return limited;
   try {
     const { admin, orgId, user } = auth;
@@ -79,25 +83,14 @@ export async function POST(request: Request) {
         const saved=await admin.from('recruitment_mail_profiles').update({state:'dismissed'}).eq('organization_id',orgId).eq('id',mailId(body.id)).eq('state','review');
         if(saved.error)throw saved.error;result={ok:true};break;
       }
-      case 'import-batch': {
-        if(!Array.isArray(body.ids)||!body.ids.length||body.ids.length>5) return NextResponse.json({error:'Choose up to five emails per batch.'},{status:400});
-        let imported=0,failed=0,duplicates=0;
-        for(const ref of new Set(body.ids)){
-          try {
-            const id=await resolveMail(admin,orgId,ref);
-            const r=await importMailAttachments(admin,orgId,{id:user.id,email:user.email??null},id,true);
-            imported+=r.imported;
-            if('duplicates' in r) duplicates+=r.duplicates;
-            if('failed' in r && r.failed) failed++;
-          } catch { failed++; mailFailure('cv-import'); }
+      case 'find-cvs':
+      case 'retry-cvs':
+      case 'review-cvs': {
+        result=await (body.action==='find-cvs'?findCvs:body.action==='retry-cvs'?retryScan:decideCvs)(admin,orgId,user.id,body);
+        if (body.action!=='review-cvs' || body.decision==='import') {
+          after(async()=>{ try { await runCvWorker(admin,orgId); } catch { mailFailure('cv-worker'); } });
         }
-        result={imported,failed,duplicates};
-        if(imported) after(async()=>{const {processResumeText}=await import('@/backend/lib/candidates/resume-text');const {processResumeExtraction}=await import('@/backend/lib/candidates/resume-extract');await processResumeText(admin,admin.storage.from('candidate-resumes'),orgId);await processResumeExtraction(admin,orgId);});
         break;
-      }
-      case 'import-attachments': {
-        result=await importMailAttachments(admin,orgId,{id:user.id,email:user.email??null},body.id,true);
-        after(async()=>{const {processResumeText}=await import('@/backend/lib/candidates/resume-text');const {processResumeExtraction}=await import('@/backend/lib/candidates/resume-extract');await processResumeText(admin,admin.storage.from('candidate-resumes'),orgId);await processResumeExtraction(admin,orgId);});break;
       }
       case 'auto-sync': {
         const c=await connection(admin,orgId,body.connectionId);
