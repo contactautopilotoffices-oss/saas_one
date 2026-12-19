@@ -5,14 +5,14 @@ import { api, qs } from './api';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, INPUT, Tag } from './ui';
 import { K_FORM_LABEL } from './page-kit';
 import {
-    clockText, formatLength, formatTime, fromLocal, indiaParts, indiaToday, isBookableDay, lengthFromEnd, MAX_LENGTH, MIN_LENGTH,
+    clockText, formatLength, formatTime, fromLocal, indiaInstant, indiaParts, startForDay, lengthFromEnd, MAX_LENGTH, MIN_LENGTH,
     monthCells, parseLength, parseTime, SLOT_TIMES, toLocal, whenSummary,
 } from './interview-time';
 
 /*
  * Owner 2026-12-17 (approved preview): "When (India time)" is a button showing the booking ("Fri, 18 Dec · 11:00 AM –
  * 12:00 PM (1 h)", with a Clash tag). It opens a panel inside "When and how": a month calendar (‹ › up to 6 months
- * ahead, Today; weekends, past days and holidays off; an amber edge on busy days), the day's times with who is busy,
+ * ahead, Today; past days off; an amber edge on busy days), the day's times with who is busy,
  * and linked Start / End (planned) / Length, each typed or stepped. A clash names who is busy and when, offers free
  * times, and can be overridden with Book anyway (noted in the history). The end is only the plan.
  */
@@ -34,7 +34,8 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
     /** The clash at the chosen time, named; null when free. */
     onClash: (clash: string | null) => void;
 }) {
-    const today = indiaToday();
+    const [now, setNow] = useState(Date.now);
+    const { day: today, minutes: currentMinute } = indiaParts(now);
     const parsed = fromLocal(at) ?? { day: today, minutes: 660 };
     const { day, minutes: start } = parsed;
     const end = start + length;
@@ -48,6 +49,12 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
     const firstMonth = { y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) - 1 };
     const monthIndex = (view.y - firstMonth.y) * 12 + (view.m - firstMonth.m);
     const panelKey = panel.join(',');
+
+    useEffect(() => {
+        if (!open) return;
+        const timer = setTimeout(() => setNow(Date.now()), 60_000 - now % 60_000);
+        return () => clearTimeout(timer);
+    }, [open, now]);
 
     // Who is busy, for the month shown and the month of the chosen day.
     useEffect(() => {
@@ -79,12 +86,18 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
     useEffect(() => { onClash(clashText); }, [clashText, onClash]);
 
     const set = (d: string, s: number, len = length) => {
+        if (indiaInstant(d, s) <= Date.now()) { setError('Choose a future start time.'); return; }
         onAt(toLocal(d, s));
         if (len !== length) onLength(len);
         onAnyway(false);
         setError('');
     };
-    const pickDay = (d: string) => { set(d, start); setView({ y: Number(d.slice(0, 4)), m: Number(d.slice(5, 7)) - 1 }); };
+    const pickDay = (d: string) => {
+        const next = startForDay(d, start, Date.now());
+        if (next === null) { setError('No time remains on this date. Choose a later day.'); return; }
+        set(d, next);
+        setView({ y: Number(d.slice(0, 4)), m: Number(d.slice(5, 7)) - 1 });
+    };
     const setStart = (s: number) => { set(day, Math.max(0, Math.min(1439, s))); setLast('start'); setDrafts(x => ({ ...x, start: null })); };
     const setEnd = (e: number) => {
         const next = lengthFromEnd(start, e);
@@ -111,7 +124,7 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
         if (field === 'start') setStart(v); else setEnd(v);
     };
 
-    // Free times that suit everyone: the rest of the chosen day, then the next work days.
+    // Free times that suit everyone: the rest of the chosen day, then the following days.
     const suggestions = useMemo(() => {
         if (!clash.length) return [];
         const out: { day: string; start: number }[] = [];
@@ -119,8 +132,8 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
         for (let i = 0; i < 30 && out.length < 3; i += 1) {
             const d = cursor.toISOString().slice(0, 10);
             cursor.setUTCDate(cursor.getUTCDate() + 1);
-            if (!isBookableDay(d, today, holidays)) continue;
-            const nowMinutes = d === today ? indiaParts(Date.now()).minutes : -1;
+            if (d < today) continue;
+            const nowMinutes = d === today ? currentMinute : -1;
             for (const m of SLOT_TIMES) {
                 if (out.length >= 3) break;
                 if (m <= nowMinutes || m + length > 1140 || (d === day && m <= start) || clashesAt(d, m, length).length) continue;
@@ -129,7 +142,7 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
         }
         return out;
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [clash.length, day, start, length, byDay, holidays, today]);
+    }, [clash.length, day, start, length, byDay, currentMinute, today]);
 
     const field = (name: 'start' | 'end' | 'length', label: string, value: string, step: (n: number) => void, pm?: { on: boolean; flip: (pm: boolean) => void }) => (
         <div className="min-w-0">
@@ -157,13 +170,14 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
     return (
         <div className="block">
             <span className={K_FORM_LABEL}>When (India time)</span>
-            <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+            <button type="button" onClick={() => { setNow(Date.now()); setOpen(o => !o); }} aria-expanded={open}
                 className={`${INPUT} mt-1 flex h-auto min-h-10 items-center gap-x-2 py-2 text-left ${clash.length && !anyway ? 'ring-1 ring-inset ring-amber-400' : ''}`}>
                 <CalendarDays className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden />
                 <span className="min-w-0 flex-1 text-sm font-semibold text-text-primary">{whenSummary(day, start, length)}</span>
                 {clash.length > 0 && <Tag tone="warn">{anyway ? 'Booked anyway' : 'Clash'}</Tag>}
             </button>
 
+            {holidays.includes(day) && <p role="status" className="mt-1 text-xs text-amber-800">This date is a holiday. Confirm availability with the candidate and panel.</p>}
             {open && (
                 <div className="@container mt-2 space-y-3 rounded-xl bg-surface-elevated px-3 py-3 ring-1 ring-inset ring-border-subtle">
                     <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -172,12 +186,12 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
                                 <button type="button" disabled={monthIndex <= 0} onClick={() => setView(v => { const d = new Date(Date.UTC(v.y, v.m - 1, 1)); return { y: d.getUTCFullYear(), m: d.getUTCMonth() }; })} aria-label="Previous month" className={`${BTN_SECONDARY} h-8 w-8 !px-0`}><ChevronLeft className="h-4 w-4 shrink-0" /></button>
                                 <p className="flex-1 text-center text-sm font-semibold text-text-primary">{new Date(Date.UTC(view.y, view.m, 1)).toLocaleDateString('en-IN', { timeZone: 'UTC', month: 'long', year: 'numeric' })}</p>
                                 <button type="button" disabled={monthIndex >= MONTHS_AHEAD} onClick={() => setView(v => { const d = new Date(Date.UTC(v.y, v.m + 1, 1)); return { y: d.getUTCFullYear(), m: d.getUTCMonth() }; })} aria-label="Next month" className={`${BTN_SECONDARY} h-8 w-8 !px-0`}><ChevronRight className="h-4 w-4 shrink-0" /></button>
-                                <button type="button" onClick={() => setView(firstMonth)} className={`${BTN_GHOST} h-8 px-2 text-xs`}>Today</button>
+                                <button type="button" onClick={() => pickDay(today)} className={`${BTN_GHOST} h-8 px-2 text-xs`}>Today</button>
                             </div>
                             <div className="mt-2 grid grid-cols-7 gap-1 text-center" role="grid" aria-label="Pick a day">
                                 {WEEKDAYS.map(w => <span key={w} className="text-[11px] font-semibold text-text-tertiary">{w}</span>)}
                                 {monthCells(view.y, view.m).map(c => {
-                                    const ok = c.inMonth && isBookableDay(c.day, today, holidays);
+                                    const ok = c.inMonth && c.day >= today;
                                     const busyDay = ok && (byDay.get(c.day)?.length ?? 0) > 0;
                                     const selected = c.day === day && c.inMonth;
                                     const holiday = holidays.includes(c.day);
@@ -185,7 +199,7 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
                                         <button key={c.day} type="button" disabled={!ok} onClick={() => pickDay(c.day)} aria-pressed={selected}
                                             aria-label={`${Number(c.day.slice(8))}${holiday ? ', holiday' : ''}${c.day === today ? ', today' : ''}${busyDay ? ', someone is busy' : ''}`}
                                             className={`h-8 !min-w-0 !px-0 rounded-lg text-[13px] ${selected ? 'bg-primary font-semibold text-white'
-                                                : ok ? `bg-surface text-text-primary ring-1 ring-inset hover:bg-muted ${busyDay ? 'ring-amber-400' : c.day === today ? 'ring-border' : 'ring-transparent'}`
+                                                : ok ? `bg-surface text-text-primary ring-1 ring-inset hover:bg-muted ${busyDay || holiday ? 'ring-amber-400' : c.day === today ? 'ring-border' : 'ring-transparent'}`
                                                 : `text-text-tertiary opacity-50 ${holiday ? 'line-through' : ''}`}`}>
                                             {Number(c.day.slice(8))}
                                         </button>
@@ -195,14 +209,16 @@ export function InterviewWhenPicker({ orgId, applicationId, positionId, panel, h
                         </div>
                         <div>
                             <p className={K_FORM_LABEL}>Times on {whenSummary(day, start, length).split(' · ')[0]}</p>
-                            <ul className="mt-1 max-h-64 space-y-1 overflow-y-auto pr-1">
+                            <ul key={day} className="mt-1 max-h-64 space-y-1 overflow-y-auto pr-1">
+                                {day === today && currentMinute >= SLOT_TIMES[SLOT_TIMES.length - 1] &&
+                                    <li className="text-xs text-text-secondary">Enter a later time in Start or choose another day.</li>}
                                 {SLOT_TIMES.map(m => {
+                                    if (day < today || (day === today && m <= currentMinute)) return null;
                                     const taken = clashesAt(day, m, length);
-                                    const past = day === today && m <= indiaParts(Date.now()).minutes;
                                     const on = m === start;
                                     return (
                                         <li key={m}>
-                                            <button type="button" disabled={past} onClick={() => setStart(m)} aria-pressed={on}
+                                            <button type="button" onClick={() => setStart(m)} aria-pressed={on}
                                                 className={`flex min-h-9 w-full items-center justify-between gap-x-2 rounded-lg px-3 text-left text-sm ring-1 ring-inset disabled:opacity-40 ${on ? 'bg-primary text-white ring-primary'
                                                     : taken.length ? 'bg-amber-50 text-amber-900 ring-amber-300' : 'bg-surface text-text-primary ring-border-subtle hover:bg-muted'}`}>
                                                 <span className="font-medium">{formatTime(m)}</span>

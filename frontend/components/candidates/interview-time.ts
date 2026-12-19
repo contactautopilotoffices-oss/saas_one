@@ -87,10 +87,13 @@ export function lengthFromEnd(start: number, end: number): { length: number } | 
     return { length: end - start };
 }
 
-/** Weekends, past days and holidays cannot be booked. */
-export function isBookableDay(day: string, today: string, holidays: readonly string[]): boolean {
-    const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
-    return day >= today && weekday !== 0 && weekday !== 6 && !holidays.includes(day);
+/** Keep the chosen time if possible, otherwise advance to the next slot in India. */
+export function startForDay(day: string, start: number, now: number): number | null {
+    const current = indiaParts(now);
+    if (day < current.day) return null;
+    if (day > current.day || start > current.minutes) return start;
+    if (current.minutes === 1439) return null;
+    return Math.min(1439, Math.max(SLOT_TIMES[0], (Math.floor(current.minutes / 30) + 1) * 30));
 }
 
 /** The month's grid, whole weeks from Sunday; days of the months around are included (shown greyed). */

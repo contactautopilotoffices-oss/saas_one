@@ -152,6 +152,7 @@ describe("the hiring flow after booking", () => {
 
   it("moves an interview (everyone told, reminders again) and marks it done", async () => {
     await assert.rejects(rescheduleInterview(client, ORG, ME, interviewId, { at: "2020-01-01T10:00" }, deps), /past/);
+    await assert.rejects(rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-21T10:00" }, deps), /past/);
     const moved = await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T15:00", reason: "Panel travelling" }, deps);
     assert.equal(moved.told, 3, "the candidate and two interviewers");
     const [row] = await q<{ at_local: string; reminded_24_at: string | null }>("select at_local, reminded_24_at from public.recruitment_interviews where id = $1", [interviewId]);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { describeClashes } from '../../backend/lib/candidates/interview-availability';
 import {
-  formatLength, formatTime, isBookableDay, lengthFromEnd, monthCells, parseLength, parseTime, toLocal, fromLocal, whenSummary,
+  formatLength, formatTime, startForDay, lengthFromEnd, monthCells, parseLength, parseTime, toLocal, fromLocal, whenSummary,
 } from '../../frontend/components/candidates/interview-time';
 
 test('typed start and end times are read the way HR types them', () => {
@@ -40,11 +40,18 @@ test('start, end and length stay linked, and an end before the start is refused'
   assert.deepEqual(fromLocal('2026-12-18T09:30'), { day: '2026-12-18', minutes: 570 });
 });
 
-test('the calendar offers work days only and lays out whole weeks', () => {
-  assert.equal(isBookableDay('2026-12-18', '2026-12-17', []), true);
-  assert.equal(isBookableDay('2026-12-19', '2026-12-17', []), false, 'Saturday');
-  assert.equal(isBookableDay('2026-12-16', '2026-12-17', []), false, 'past');
-  assert.equal(isBookableDay('2026-12-25', '2026-12-17', ['2026-12-25']), false, 'holiday');
+test('weekends and today are available for future starts in India', () => {
+  const now = Date.parse('2026-12-19T14:00:00+05:30');
+  assert.equal(startForDay('2026-12-18', 900, now), null);
+  assert.equal(startForDay('2026-12-19', 660, now), 870, 'Saturday, elapsed start');
+  assert.equal(startForDay('2026-12-19', 840, now), 870, 'current minute');
+  assert.equal(startForDay('2026-12-19', 855, now), 855, 'upcoming custom start');
+  assert.equal(startForDay('2026-12-20', 660, now), 660, 'Sunday');
+  assert.equal(startForDay('2026-12-19', 660, Date.parse('2026-12-19T18:03:00+05:30')), 1110);
+  assert.equal(startForDay('2026-12-19', 660, Date.parse('2026-12-19T23:59:00+05:30')), null);
+});
+
+test('the calendar lays out whole weeks', () => {
   const cells = monthCells(2026, 11);
   assert.equal(cells.length % 7, 0);
   assert.equal(cells.filter(c => c.inMonth).length, 31);

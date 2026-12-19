@@ -297,6 +297,7 @@ describe("schedule interview", () => {
     const base = { applicationId: farah.id, positionId, round: "L1", at: "2026-11-21T11:00", mode: "online" };
     await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, at: "tomorrow" }, deps), /date and time/);
     await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, at: "2026-11-18T11:00" }, deps), /in the past/);
+    await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, at: "2026-11-19T10:59" }, deps), /in the past/);
     await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, round: " " }, deps), /which round/);
     await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, round: "Unlisted round" }, deps), /interview plan/);
     await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, mode: "phone" }, deps), /./);
